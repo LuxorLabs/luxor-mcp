@@ -211,7 +211,7 @@ export class FakeApi {
 
 	/** /home/tenki stands for the temporary home, so nothing depends on, or touches, a real one on this machine. */
 	locate(p) {
-		return path.resolve(this.home, p.replace(/^\/home\/tenki(?=\/|$)/, "."));
+		return path.resolve(this.home, p.replace(/^\/home\/tenki(?=\/|$)/, this.homeExists ? "." : "absent"));
 	}
 	inGuest(s) {
 		return s.replaceAll("/home/tenki", this.homeExists ? this.home : `${this.home}/absent`);

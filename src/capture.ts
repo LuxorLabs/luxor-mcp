@@ -41,7 +41,7 @@ const ARGV_VAR = "_LUXOR_EXEC_ARGV";
 const FILE_VAR = "_LUXOR_EXEC_FILE";
 /** Linux takes at most 128 KiB per environment string. */
 const MAX_INLINE_FILE_BYTES = 100_000;
-/** The only directory the file API can always reach. Images without it use their working directory. */
+/** The file API's root; the platform creates it on images that lack it. If it is gone, only Run can still return the output. */
 const FILE_API_HOME = "/home/tenki";
 
 /**

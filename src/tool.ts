@@ -33,7 +33,7 @@ export interface ArgGate {
 	unlisted?: true;
 	/** The argument does the job of these tools, so disabling one of them disables it. */
 	replaces?: string | readonly string[];
-	/** Narrower schema to advertise in place of the accepted one. */
+	/** Narrower schema to advertise. When toolsets are chosen explicitly it is also the accepted one. */
 	advertise?: z.ZodType;
 }
 

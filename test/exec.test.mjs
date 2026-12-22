@@ -201,6 +201,14 @@ for (const [way, { streams }] of Object.entries(PATHS)) describe(`exec in awkwar
 	test("an image without the usual home directory keeps its files in the working directory", async (t) => {
 		t.after(() => (api.homeExists = true));
 		api.homeExists = false;
+		if (way === "ExecuteCommand") {
+			// Only an exit code comes back here, and the file API cannot reach the working directory.
+			const r = await client.execCaptured(sid, "echo hi");
+			assert.deepEqual([r.exitCode, r.ok, r.stdout], [0, false, ""]);
+			assert.match(r.captureError, /no such file/);
+			for (const f of captureFiles(api.home)) fs.unlinkSync(path.join(api.home, f));
+			return;
+		}
 		assert.equal((await client.execCaptured(sid, "echo hi")).stdout, "hi\n");
 		const r = await client.execCaptured(sid, "seq 1 100000");
 		assert.equal(path.dirname(r.stdoutPath), api.home);

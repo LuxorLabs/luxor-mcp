@@ -104,8 +104,10 @@ async function exchange(url: string, init: RequestInit): Promise<JsonRecord | nu
 		/* handled below: no usable answer */
 	}
 	if (body && status >= 200 && status < 300) return body;
-	if (status === 401 || status === 403) return null;
-	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}`);
+	// Identity answers a bad service token with the same codes as a bad login; only the message tells them apart.
+	const ownToken = /service token/i.test(String(body?.message ?? ""));
+	if ((status === 401 || status === 403) && !ownToken) return null;
+	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}${ownToken ? ": this server's service token was refused" : ""}`);
 }
 
 export class OAuthTokenVerifier {
@@ -165,16 +167,8 @@ export class OAuthTokenVerifier {
 		const scope = stringArray(body.scopes);
 		const expiresAtUnix = Number(body.expiresAtUnix);
 		const expiresAt = Number.isFinite(expiresAtUnix) ? expiresAtUnix * 1000 : undefined;
-		if (
-			!subject ||
-			!workspaceId ||
-			!clientId ||
-			!apiDelegationToken ||
-			!scope.includes(this.config.scope) ||
-			(expiresAt !== undefined && expiresAt <= Date.now())
-		) {
-			return null;
-		}
+		if (!subject || !workspaceId || !clientId || !apiDelegationToken) throw new IdentityUnavailable("identity service returned an incomplete answer");
+		if (!scope.includes(this.config.scope) || (expiresAt !== undefined && expiresAt <= Date.now())) return null;
 
 		const authorization: DelegatedAuthorization = {
 			tokenDigest: digest,

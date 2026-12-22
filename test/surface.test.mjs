@@ -282,6 +282,48 @@ describe("denylist", () => {
 	});
 });
 
+describe("the call log", () => {
+	const logged = async (t, setting) => {
+		const saved = process.env.LUXOR_MCP_AUDIT;
+		t.after(() => (process.env.LUXOR_MCP_AUDIT = saved));
+		if (setting === undefined) delete process.env.LUXOR_MCP_AUDIT;
+		else process.env.LUXOR_MCP_AUDIT = setting;
+		const api = await FakeApi.start();
+		t.after(() => api.stop());
+		const lines = [];
+		t.mock.method(console, "error", (line) => lines.push(String(line)));
+		const { client } = await connect(api, config());
+		await client.callTool({ name: "tenki_exec", arguments: { session_id: api.addSession(), command: "echo s3cret" } });
+		return lines.filter((l) => l.includes("audit]")).join("\n");
+	};
+	for (const setting of [undefined, "", "0", "false"]) test(`is off for ${JSON.stringify(setting)}`, async (t) => assert.equal(await logged(t, setting), ""));
+	// A setting that cannot be read gets the stricter reading. Names only, never values.
+	for (const setting of ["1", "yes please"]) test(`is on for ${JSON.stringify(setting)}`, async (t) => {
+		const log = await logged(t, setting);
+		assert.match(log, /tenki_exec args=\[session_id,command\]/);
+		assert.doesNotMatch(log, /s3cret/);
+	});
+});
+
+describe("Tailscale at boot", () => {
+	const create = async (t, toolsets, tailnet) => {
+		const api = await FakeApi.start();
+		t.after(() => api.stop());
+		const { client } = await connect(api, config(toolsets ? { toolsets } : {}));
+		return { r: await client.callTool({ name: "tenki_create_sandbox", arguments: { tailnet } }), sent: api.of("CreateSession").length };
+	};
+	test("takes a raw auth key unless toolsets are chosen, when only what is listed is accepted", async (t) => {
+		assert.equal((await create(t, undefined, { auth_key: "tskey-x" })).sent, 1);
+		assert.equal((await create(t, TOOLSET_NAMES, { auth_key: "tskey-x" })).sent, 1);
+		const { r, sent } = await create(t, ["core", "network"], { auth_key: "tskey-x" });
+		assert.deepEqual([r.isError, sent], [true, 0]);
+		assert.match(text(r), /auth_key/);
+	});
+	test("takes a saved connection either way", async (t) => {
+		for (const toolsets of [undefined, ["core", "network"]]) assert.equal((await create(t, toolsets, { connection_id: UUID })).sent, 1);
+	});
+});
+
 describe("errors help the caller recover", () => {
 	let client;
 	before(async () => ({ client } = await connect(api, MODES.default)));

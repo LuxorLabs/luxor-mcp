@@ -55,7 +55,7 @@ Calling one of these returns what to use instead. Disabling one with `LUXOR_MCP_
 
 - Stateless: clients survive restarts, any replica can answer, and abandoned connections no longer lock out new ones.
 - Disconnecting or cancelling stops a running `tenki_exec` or `tenki_run_code`.
-- A login that cannot be checked because Identity is unavailable returns 503, not a login prompt.
+- A login that cannot be checked, because Identity is unavailable or refuses the server's own service token, returns 503, not a login prompt.
 - Calls that run longer than their 60-second API credential continue with a fresh one.
 - One user can have 32 calls running at once.
 
