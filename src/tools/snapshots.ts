@@ -114,26 +114,6 @@ export const snapshotTools = [
 	}),
 
 	defineTool({
-		name: "tenki_list_session_snapshots",
-		title: "List Sandbox Snapshots",
-		toolset: "legacy",
-		supersededBy: "tenki_list_snapshots",
-		kind: "read",
-		description: "Use tenki_list_snapshots with session_id.",
-		input: { session_id: sessionIdSchema, ...pageArgs },
-		run: async (a, { client }) => ok(snapshotRows(await client.control("ListSessionSnapshots", compact({ sessionId: a.session_id, ...page(a) })))),
-	}),
-	defineTool({
-		name: "tenki_list_dangling_snapshots",
-		title: "List Dangling Snapshots",
-		toolset: "legacy",
-		supersededBy: "tenki_list_snapshots",
-		kind: "read",
-		description: "Use tenki_list_snapshots with scope dangling.",
-		input: pageArgs,
-		run: async (a, { client }) => ok(snapshotRows(await client.control("ListDanglingSnapshots", compact(page(a))))),
-	}),
-	defineTool({
 		name: "tenki_list_workspace_snapshots",
 		title: "List Workspace Snapshots",
 		toolset: "legacy",

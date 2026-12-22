@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { TOOLS } from "./catalog.js";
 import { readEnv } from "./env.js";
+import { REMOVED_TOOLS } from "./removed.js";
 import { TOOLSET_NAMES, type ArgGate, type ToolDef, type Toolset } from "./tool.js";
 import { canonicalName, toolName, withToolNames } from "./toolNames.js";
 
@@ -39,8 +40,6 @@ export interface Exposure {
 
 const BY_NAME: ReadonlyMap<string, ToolDef> = new Map(TOOLS.map((t) => [t.name, t]));
 export const renameTools = (text: string): string => withToolNames(text, BY_NAME);
-/** Canonical name of every tool this server knows, listed or not. */
-export const isKnownTool = (name: string): boolean => BY_NAME.has(canonicalName(name));
 
 const ENABLE_HINT = "Add it with ?toolsets= on the server URL or LUXOR_MCP_TOOLSETS";
 
@@ -74,7 +73,7 @@ export function exposureFromEnv(credentialed: boolean): ExposureConfig {
 	const readOnly = parseFlag(rawReadOnly);
 	const disabled = new Set((readEnv("MCP_DISABLED_TOOLS") ?? "").split(/[\s,;]+/).map(canonicalName).filter(Boolean));
 	const rawToolsets = readEnv("MCP_TOOLSETS");
-	const unknown = [...disabled].filter((n) => !BY_NAME.has(n));
+	const unknown = [...disabled].filter((n) => !BY_NAME.has(n) && !REMOVED_TOOLS.has(n));
 	const warnings = [
 		...(readOnly === undefined ? [`MCP_READONLY=${JSON.stringify(rawReadOnly)} is not a boolean, so read-only mode is on`] : []),
 		...(unknown.length ? [`MCP_DISABLED_TOOLS names no such tool: ${unknown.join(", ")}`] : []),
@@ -124,8 +123,8 @@ function build(config: ExposureConfig): Exposure {
 	const refusedArg = (gate: ArgGate | undefined): string | undefined => {
 		if (!gate) return undefined;
 		for (const name of [gate.replaces ?? []].flat()) {
-			const other = BY_NAME.get(name)!;
-			if (config.disabled.has(other.name) || (config.readOnly && other.kind !== "read")) return `disabled on this server together with ${other.name}`;
+			const other = BY_NAME.get(name);
+			if (config.disabled.has(name) || (config.readOnly && other && other.kind !== "read")) return `disabled on this server together with ${name}`;
 		}
 		if (!strict) return undefined;
 		if (gate.unlisted) return "not accepted when toolsets are chosen explicitly";
@@ -162,6 +161,8 @@ function build(config: ExposureConfig): Exposure {
 			const canonical = canonicalName(name);
 			const tool = tools.get(canonical);
 			if (tool) return tool;
+			const removed = REMOVED_TOOLS.get(canonical);
+			if (removed) return `${canonical} no longer exists. Use ${removed.tool} ${removed.how}.`;
 			const def = BY_NAME.get(canonical);
 			return def ? blocked(def)! : `Unknown tool ${JSON.stringify(name.slice(0, 80))}. Available: ${[...names].join(", ")}.`;
 		},

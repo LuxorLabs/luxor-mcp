@@ -46,7 +46,7 @@ export interface ToolDef<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	/** Canonical `tenki_*` name; `luxor_*` is derived from it. */
 	name: string;
 	title: string;
-	/** `legacy` tools are superseded by another tool: callable by name, never listed. */
+	/** `legacy` tools are superseded by another tool but still in use: callable by name, never listed. */
 	toolset: Toolset | "legacy";
 	/** The tool that replaced this legacy one. Disabling it disables this too, since an operator no longer sees this one listed. */
 	supersededBy?: string;

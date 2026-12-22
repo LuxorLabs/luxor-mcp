@@ -112,14 +112,4 @@ export const volumeTools = [
 		},
 		run: async (a, { client }) => ok(await client.control("DetachVolume", compact({ sessionId: a.session_id, volumeId: a.volume_id, forceDetach: a.force || undefined }))),
 	}),
-	defineTool({
-		name: "tenki_resize_volume",
-		title: "Resize Volume",
-		toolset: "legacy",
-		supersededBy: "tenki_update_volume",
-		kind: "destructive",
-		description: "Use tenki_update_volume with size_bytes.",
-		input: { volume_id: volumeIdSchema, size_bytes: sizeBytesSchema },
-		run: async (a, { client }) => ok(await client.control("ResizeVolume", { volumeId: a.volume_id, newSizeBytes: a.size_bytes })),
-	}),
 ];

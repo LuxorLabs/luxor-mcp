@@ -170,7 +170,7 @@ claude mcp add --transport http luxor "https://mcp.luxor.ai/mcp?read_only=true"
 
 A URL can only narrow what the server's operator allows. A misspelt toolset or `read_only` value is refused, so it never leaves a connection wider than you asked for.
 
-**Upgrading from 0.4:** every tool and argument of 0.4 still works by name, listed or not, unless you choose a toolset subset. Twelve tools became an argument of another one and are no longer listed (for example `tenki_extend_sandbox` is now `additional_duration_seconds` on `tenki_update_sandbox`). `LUXOR_MCP_TOOLSETS=all` lists everything else.
+**Upgrading from 0.4:** ten tools were removed because another one does their job (for example `tenki_extend_sandbox` is now `additional_duration_seconds` on `tenki_update_sandbox`). Calling one says what to use instead; the [CHANGELOG](CHANGELOG.md) has the list. Every other tool and argument of 0.4 still works by name, listed or not, unless you choose a toolset subset. `LUXOR_MCP_TOOLSETS=all` lists them, except `tenki_list_workspace_sandboxes` and `tenki_list_workspace_snapshots`, which are now `scope: workspace` on `tenki_list_sandboxes` and `tenki_list_snapshots`.
 
 Tool names use the `tenki_` prefix by default; set `LUXOR_MCP_TOOL_PREFIX=luxor` (as the `luxor` plugin does) to name them `luxor_*`. Both spellings can always be called. Unknown arguments are refused with the closest valid name, before anything is sent. A CI [parity audit](scripts/parity-audit.mjs) checks that every tool-worthy public API method has a tool and that no tool calls a method the API no longer has. See the [CHANGELOG](CHANGELOG.md) for each release.
 

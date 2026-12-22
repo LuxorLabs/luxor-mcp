@@ -197,14 +197,4 @@ export const templateTools = [
 		input: { build_id: buildIdSchema },
 		run: async (a, { client }) => ok(await client.control("DeleteTemplateBuild", { buildId: a.build_id })),
 	}),
-	defineTool({
-		name: "tenki_list_active_template_builds",
-		title: "List Active Template Builds",
-		toolset: "legacy",
-		supersededBy: "tenki_list_template_builds",
-		kind: "read",
-		description: "Use tenki_list_template_builds with active_only.",
-		input: { template_id: templateIdSchema },
-		run: async (a, { client }) => ok(await client.control("ListActiveTemplateBuilds", { templateId: a.template_id })),
-	}),
 ];

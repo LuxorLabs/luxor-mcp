@@ -111,11 +111,11 @@ try {
 
 	await h.check("invalid-args: port + preview-slug bounds rejected pre-network", async () => {
 		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 0 }); // positive()
-		await expectZodReject("tenki_create_preview_url", { session_id: "sess_x", port: 70000, slug: "valid-slug" }); // max 65535
-		await expectZodReject("tenki_create_preview_url", { session_id: "sess_x", port: 8080, slug: "ab" }); // min 3
-		await expectZodReject("tenki_create_preview_url", { session_id: "sess_x", port: 8080, slug: "Has_Underscore" }); // regex
-		await expectZodReject("tenki_create_preview_url", { session_id: "sess_x", port: 8080, slug: "has space" }); // regex
-		await expectZodReject("tenki_create_preview_url", { session_id: "sess_x", port: 8080, slug: "a".repeat(64) }); // max 63
+		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 70000, slug: "valid-slug" }); // max 65535
+		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "ab" }); // min 3
+		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "Has_Underscore" }); // regex
+		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "has space" }); // regex
+		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "a".repeat(64) }); // max 63
 	});
 
 	// ── invalid-args-fail-fast: missing required → zod InvalidParams (critical: no empty-id coercion) ──
@@ -126,13 +126,11 @@ try {
 		await expectZodReject("tenki_get_sandbox", {});
 		await expectZodReject("tenki_write_file", { session_id: "sess_x", path: "/home/tenki/x" }); // missing content
 		await expectZodReject("tenki_attach_volume", { session_id: "sess_x", volume_id: "vol_x" }); // missing mount_path
-		await expectZodReject("tenki_resize_volume", { volume_id: "vol_x" }); // missing size_bytes
 		await expectZodReject("tenki_create_volume", { size_bytes: 1_048_576 }); // missing name
 	});
 
 	await h.check("invalid-args: bulk terminate empty/omitted id list rejected (.min(1), no empty→all footgun)", async () => {
-		await expectZodReject("tenki_terminate_sandboxes", { session_ids: [] }); // too_small min 1
-		await expectZodReject("tenki_terminate_sandboxes", {}); // session_ids required
+		await expectZodReject("tenki_terminate_sandbox", { session_ids: [] }); // too_small min 1
 	});
 
 	// ── semantic-rejects: well-formed bogus ids reach the API → attributable isError ───────

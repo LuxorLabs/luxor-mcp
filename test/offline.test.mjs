@@ -209,7 +209,7 @@ try {
 		);
 		check(
 			"bulk terminate over 100 ids rejected pre-network (API max_items 100)",
-			await rejectsPreNetwork("tenki_terminate_sandboxes", { session_ids: Array.from({ length: 101 }, (_, i) => `s${i}`) }, /100/),
+			await rejectsPreNetwork("tenki_terminate_sandbox", { session_ids: Array.from({ length: 101 }, (_, i) => `s${i}`) }, /100/),
 		);
 		check(
 			"get_preview_url with neither id nor slug rejected before any call",

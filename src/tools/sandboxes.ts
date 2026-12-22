@@ -500,36 +500,6 @@ export const sandboxTools = [
 
 	// Superseded by an argument of the tools above.
 	defineTool({
-		name: "tenki_get_sandbox_metrics",
-		title: "Get Sandbox Metrics",
-		toolset: "legacy",
-		supersededBy: "tenki_get_sandbox",
-		kind: "read",
-		description: "Use tenki_get_sandbox with metrics_window_seconds.",
-		input: { session_id: sessionIdSchema, window_seconds: z.number().int().min(60).max(2_592_000).optional() },
-		run: async (a, { client }) => ok(await client.control("GetSessionMetrics", compact({ sessionId: a.session_id, window: seconds(a.window_seconds) }))),
-	}),
-	defineTool({
-		name: "tenki_extend_sandbox",
-		title: "Extend Sandbox Lifetime",
-		toolset: "legacy",
-		supersededBy: "tenki_update_sandbox",
-		kind: "additive",
-		description: "Use tenki_update_sandbox with additional_duration_seconds.",
-		input: { session_id: sessionIdSchema, additional_duration_seconds: z.number().int().positive() },
-		run: async (a, { client }) => ok(sessionAck(await client.control("ExtendSession", { sessionId: a.session_id, additionalDuration: seconds(a.additional_duration_seconds) }))),
-	}),
-	defineTool({
-		name: "tenki_terminate_sandboxes",
-		title: "Terminate Multiple Sandboxes",
-		toolset: "legacy",
-		supersededBy: "tenki_terminate_sandbox",
-		kind: "destructive",
-		description: "Use tenki_terminate_sandbox with session_ids.",
-		input: { session_ids: z.array(sessionIdSchema).min(1).max(100) },
-		run: async (a, { client }) => ok(await client.control("TerminateSessions", { sessionIds: a.session_ids })),
-	}),
-	defineTool({
 		name: "tenki_list_workspace_sandboxes",
 		title: "List Workspace Sandboxes",
 		toolset: "legacy",

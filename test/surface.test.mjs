@@ -11,6 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { TOOLS } from "../dist/catalog.js";
 import { settle, TenkiClient } from "../dist/client.js";
+import { REMOVED_TOOLS } from "../dist/removed.js";
 import { createServer } from "../dist/server.js";
 import { TOOLSET_NAMES } from "../dist/tool.js";
 import { err, FakeApi, json, text } from "./fake-api.mjs";
@@ -197,11 +198,18 @@ describe("size", () => {
 
 describe("clients built for 0.4", () => {
 	for (const mode of ["default", "all"]) {
-		test(`every 0.4 tool and argument is still accepted (${mode})`, async () => {
+		test(`every 0.4 tool and argument is still accepted, or names its replacement (${mode})`, async () => {
 			const { exposureFor } = await import("../dist/exposure.js");
 			const exposure = exposureFor(MODES[mode]);
 			for (const [name, old] of Object.entries(V04)) {
 				const tool = exposure.resolve(name);
+				if (REMOVED_TOOLS.has(name)) {
+					const { tool: other, how } = REMOVED_TOOLS.get(name);
+					assert.equal(tool, `${name} no longer exists. Use ${other} ${how}.`);
+					const { shape } = exposure.resolve(other).input;
+					assert.ok(Object.keys(shape).some((arg) => how.includes(arg)), `${other} has no such argument: ${how}`);
+					continue;
+				}
 				assert.equal(typeof tool, "object", `${name}: ${tool}`);
 				const shape = tool.input.shape;
 				assert.deepEqual(old.args.filter((a) => !(a in shape)), [], `${name} lost arguments`);
@@ -232,6 +240,22 @@ describe("denylist", () => {
 			const { client } = await connect(api, config({ disabled: new Set([t.supersededBy]) }));
 			assert.match(text(await client.callTool({ name: t.name, arguments: {} })), /disabled on this server/, t.name);
 			await client.close();
+		}
+	});
+	test("disabling a removed tool still disables what took over its job, without a warning", async () => {
+		const { exposureFor, exposureFromEnv } = await import("../dist/exposure.js");
+		process.env.LUXOR_MCP_DISABLED_TOOLS = "tenki_resize_volume,luxor_extend_sandbox";
+		const warnings = [];
+		const original = console.error;
+		console.error = (m) => warnings.push(m);
+		try {
+			const exposure = exposureFor(exposureFromEnv(true));
+			assert.match(exposure.resolve("tenki_update_volume").unavailable.get("size_bytes"), /disabled/);
+			assert.match(exposure.resolve("tenki_update_sandbox").unavailable.get("additional_duration_seconds"), /disabled/);
+			assert.deepEqual(warnings, []);
+		} finally {
+			console.error = original;
+			delete process.env.LUXOR_MCP_DISABLED_TOOLS;
 		}
 	});
 	test("the list may be separated by commas, spaces, semicolons or newlines", async () => {

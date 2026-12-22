@@ -4,13 +4,30 @@ All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). Thi
 
 ## [0.5.0] - 2026-12-22
 
-Every tool and argument of 0.4 still works by name. What changes is what is listed and what results look like.
+Ten tools that had become an argument of another one are gone; every other tool and argument of 0.4 still works by name. What changes is what is listed and what results look like.
 
 **Smaller**
 
 - 23 tools are listed by default instead of 82, for about 4,600 tokens of definitions instead of 23,300. `LUXOR_MCP_TOOLSETS` or `?toolsets=` on the server URL adds `files`, `git`, `previews`, `snapshots`, `volumes`, `templates`, `network`, `ssh`, `admin`, or `all`.
-- Twelve tools are now an argument of another tool and no longer listed, e.g. `tenki_extend_sandbox` → `tenki_update_sandbox` with `additional_duration_seconds`, and `tenki_list_workspace_sandboxes` → `tenki_list_sandboxes` with `scope`.
+- `tenki_list_workspace_sandboxes` and `tenki_list_workspace_snapshots` are no longer listed: use `scope: workspace` on `tenki_list_sandboxes` and `tenki_list_snapshots`. They still work by name for now.
 - Results are compact JSON without fields that repeat the request or only matter inside the platform. Lists return short rows; pass `verbose` for every field. `tenki_exec` and `tenki_run_code` no longer return `command`, `args`, `language` or `sessionId`.
+
+**Removed**
+
+Calling one of these returns what to use instead. Disabling one with `LUXOR_MCP_DISABLED_TOOLS` still disables the argument that replaced it.
+
+| Removed                             | Use                                                       |
+| ----------------------------------- | --------------------------------------------------------- |
+| `tenki_get_sandbox_metrics`         | `tenki_get_sandbox` with `metrics_window_seconds`         |
+| `tenki_extend_sandbox`              | `tenki_update_sandbox` with `additional_duration_seconds` |
+| `tenki_terminate_sandboxes`         | `tenki_terminate_sandbox` with `session_ids`              |
+| `tenki_create_preview_url`          | `tenki_expose_port` with `slug`                           |
+| `tenki_list_exposed_ports`          | `tenki_list_preview_urls` with `session_id`               |
+| `tenki_unexpose_port`               | `tenki_delete_preview_url`                                |
+| `tenki_list_session_snapshots`      | `tenki_list_snapshots` with `session_id`                  |
+| `tenki_list_dangling_snapshots`     | `tenki_list_snapshots` with `scope: dangling`             |
+| `tenki_resize_volume`               | `tenki_update_volume` with `size_bytes`                   |
+| `tenki_list_active_template_builds` | `tenki_list_template_builds` with `active_only`           |
 
 **Faster**
 

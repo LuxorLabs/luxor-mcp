@@ -30,6 +30,7 @@ const toolsDir = path.join(here, "..", "src", "tools");
 // V2       → streaming/interactive, deferred
 // INTERNAL → transport plumbing or a surface deliberately kept out of the MCP (registry images: tenki-mcp #27;
 //            Tailscale connection / CI runner admin: dashboard-managed, feature-flagged, in no SDK)
+// DUPLICATE → another method's tool does the same: ExposePort takes a slug, ListPreviewUrls a session, DeletePreviewUrl takes a port offline
 // UNRELEASED → on tenki-app main but in no released sandbox-engine yet, so a tool would fail against
 //            production; listed on every run and becomes TOOL once released. Storage connections/mounts
 //            (#5900, 5d54afc862): newest tag sandbox-engine-v2.35.0 predates it, and it is behind the
@@ -42,8 +43,8 @@ const SURFACE = {
 		WaitSession: "V2", CreateSessionCredential: "INTERNAL",
 		ExecuteCommand: "TOOL", StreamCommandOutput: "V2", GitOperation: "TOOL",
 		GetArtifactUploadUrl: "TOOL", GetArtifactDownloadUrl: "TOOL",
-		ExposePort: "TOOL", UnexposePort: "TOOL", ListExposedPorts: "TOOL", OpenPreview: "TOOL", TouchPreview: "TOOL",
-		CreatePreviewUrl: "TOOL", DeletePreviewUrl: "TOOL", GetPreviewUrl: "TOOL", ListPreviewUrls: "TOOL",
+		ExposePort: "TOOL", UnexposePort: "DUPLICATE", ListExposedPorts: "DUPLICATE", OpenPreview: "TOOL", TouchPreview: "TOOL",
+		CreatePreviewUrl: "DUPLICATE", DeletePreviewUrl: "TOOL", GetPreviewUrl: "TOOL", ListPreviewUrls: "TOOL",
 		BindPreviewUrl: "TOOL", UnbindPreviewUrl: "TOOL", ResolvePreviewToken: "TOOL",
 		UpdateSSHAuthorizedKeys: "TOOL",
 		CreateVolume: "TOOL", GetVolume: "TOOL", ListVolumes: "TOOL", UpdateVolume: "TOOL",
@@ -104,7 +105,7 @@ for (const f of fs.readdirSync(toolsDir)) {
 	if (!f.endsWith(".ts")) continue;
 	const src = fs.readFileSync(path.join(toolsDir, f), "utf8");
 	// Everything before the request body: a method can be picked by a condition.
-	for (const m of src.matchAll(/client\.(?:control|data)\(([^{;]*)/g)) for (const [, name] of m[1].matchAll(/"([A-Z][A-Za-z]+)"/g)) called.add(name);
+	for (const m of src.matchAll(/client\s*\.(?:control|data)\(([^{;]*)/g)) for (const [, name] of m[1].matchAll(/"([A-Z][A-Za-z]+)"/g)) called.add(name);
 }
 
 // ── Report ────────────────────────────────────────────────────────────────────
@@ -115,7 +116,7 @@ const missing = [];
 for (const [svc, methods] of Object.entries(SURFACE)) {
 	for (const [method, kind] of Object.entries(methods)) {
 		if (kind === "V2") { v2++; continue; }
-		if (kind === "INTERNAL") { internal++; continue; }
+		if (kind === "INTERNAL" || kind === "DUPLICATE") { internal++; continue; }
 		if (kind === "UNRELEASED") { unreleased.push(`${svc}/${method}`); continue; }
 		toolCount++;
 		if (called.has(method)) coveredCount++;
@@ -129,7 +130,7 @@ console.log(`Parity audit — Tenki unary API surface`);
 console.log(`  tool-worthy methods: ${toolCount}`);
 console.log(`  covered:             ${coveredCount}`);
 console.log(`  deferred to v2 (streaming): ${v2}`);
-console.log(`  internal (excluded):        ${internal}`);
+console.log(`  internal or duplicate (excluded): ${internal}`);
 console.log(`  unreleased (on main, not shipped): ${unreleased.length}`);
 console.log(`  coverage: ${((coveredCount / toolCount) * 100).toFixed(1)}%`);
 if (deprecatedInUse.length) {

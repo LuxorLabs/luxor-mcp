@@ -239,8 +239,8 @@ try {
 		const st = String((gb.build ?? gb).state ?? "");
 		if (!st) throw new Error(`get_template_build returned no state: ${JSON.stringify(gb).slice(0, 200)}`);
 
-		const la = await h.call("tenki_list_active_template_builds", { template_id: tmplId });
-		if (!JSON.stringify(la).includes(buildId)) throw new Error(`build ${buildId} not present in list_active_template_builds`);
+		const la = await h.call("tenki_list_template_builds", { template_id: tmplId, active_only: true });
+		if (!JSON.stringify(la).includes(buildId)) throw new Error(`build ${buildId} not present in the active builds`);
 	});
 
 	// ── Journey 4b: boot from the built image (bounded ~90s; incomplete = SKIP) ──
