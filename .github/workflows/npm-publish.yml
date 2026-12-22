@@ -104,6 +104,9 @@ jobs:
           // The registry proves npm ownership with an exact, case-sensitive compare
           // of the published package's mcpName against server.json's name.
           if (pkg.mcpName !== srv.name) fail(`mcpName ${pkg.mcpName} != server.json name ${srv.name}`);
+          // npm rejects a publish whose repository.url is not the repository running this workflow.
+          const repo = `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git`;
+          if (pkg.repository.url !== repo) fail(`package.json repository.url ${pkg.repository.url} != ${repo}`);
           JS
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
           echo "npm_name=$(node -p 'require("./package.json").name')" >> "$GITHUB_OUTPUT"
@@ -296,7 +299,7 @@ jobs:
             echo "- npm: https://www.npmjs.com/package/${PKG}/v/${VERSION}"
             echo "- install: \`npx -y ${PKG}\`"
             echo ""
-            echo "Trusted publisher config on npmjs.com: org LuxorLabs, repo tenki-mcp,"
+            echo "Trusted publisher config on npmjs.com: org LuxorLabs, repo luxor-mcp,"
             echo "workflow npm-publish.yml, environment npm-publish. If NPM_TOKEN is still"
             echo "set as a secret, delete it and revoke the token — keyless OIDC takes over."
           } >> "$GITHUB_STEP_SUMMARY"

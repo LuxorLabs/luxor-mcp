@@ -6,7 +6,7 @@
   "version": "0.5.0",
   "websiteUrl": "https://luxor.ai/?utm_source=mcp-registry&utm_medium=mcp-registry&utm_campaign=mcp-registry",
   "repository": {
-    "url": "https://github.com/LuxorLabs/tenki-mcp",
+    "url": "https://github.com/LuxorLabs/luxor-mcp",
     "source": "github"
   },
   "packages": [

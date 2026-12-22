@@ -3,7 +3,7 @@
 Installs the Luxor Sandbox MCP server into Claude Code. On install you are prompted for your Luxor API key (`lx_…` or `tk_…`); it is stored in your OS keychain and passed to the server as `LUXOR_API_KEY` (and as `TENKI_API_KEY`, so releases that predate `LUXOR_*` support still start).
 
 ```
-/plugin marketplace add LuxorLabs/tenki-mcp
+/plugin marketplace add LuxorLabs/luxor-mcp
 /plugin install luxor@luxor
 ```
 

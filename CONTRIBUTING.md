@@ -5,7 +5,7 @@ Thanks for your interest! This is the Model Context Protocol server for [Luxor S
 ## Development
 
 ```bash
-git clone https://github.com/LuxorLabs/tenki-mcp.git && cd tenki-mcp
+git clone https://github.com/LuxorLabs/luxor-mcp.git && cd luxor-mcp
 npm install
 npm run build          # tsc → dist/
 ```

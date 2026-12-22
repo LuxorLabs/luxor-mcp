@@ -56,10 +56,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LuxorLabs/tenki-mcp.git"
+    "url": "git+https://github.com/LuxorLabs/luxor-mcp.git"
   },
   "homepage": "https://luxor.ai",
   "bugs": {
-    "url": "https://github.com/LuxorLabs/tenki-mcp/issues"
+    "url": "https://github.com/LuxorLabs/luxor-mcp/issues"
   }
 }

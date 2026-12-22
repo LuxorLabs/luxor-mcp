@@ -59,6 +59,10 @@ Calling one of these returns what to use instead. Disabling one with `LUXOR_MCP_
 - Calls that run longer than their 60-second API credential continue with a fresh one.
 - One user can have 32 calls running at once.
 
+**Repository**
+
+- The source moved to [LuxorLabs/luxor-mcp](https://github.com/LuxorLabs/luxor-mcp). Old links and the plugin marketplace address redirect there.
+
 ## [0.4.4] - 2026-11-17
 
 - Environment variables now use the `LUXOR_` prefix (for example `LUXOR_API_KEY`). `LUXORAI_*` variables are no longer read; `TENKI_*` still works as a fallback. `LUXOR_API_KEY` is only used when it starts with `lx_` or `tk_`.

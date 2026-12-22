@@ -4,8 +4,8 @@
   "version": "0.2.1",
   "description": "Disposable microVM sandboxes for AI agents: create sandboxes, run code, read/write files, run git, expose preview URLs.",
   "author": { "name": "Luxor AI", "url": "https://luxor.ai" },
-  "homepage": "https://github.com/LuxorLabs/tenki-mcp#readme",
-  "repository": "https://github.com/LuxorLabs/tenki-mcp",
+  "homepage": "https://github.com/LuxorLabs/luxor-mcp#readme",
+  "repository": "https://github.com/LuxorLabs/luxor-mcp",
   "license": "MIT",
   "keywords": ["tenki", "sandbox", "microvm", "code-execution", "mcp"],
   "userConfig": {
