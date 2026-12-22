@@ -295,6 +295,27 @@ describe("OAuth", () => {
 			assert.equal(api.of("GetSession").length, 0);
 		}
 	});
+	test("run_code removes its sandbox after a short identity outage", async () => {
+		ttl = 1;
+		callers["short-outage"] = "user-a";
+		api.handlers.Run = () => ((mode = "down"), setTimeout(() => (mode = "up"), 200), { exitCode: 0 });
+		const url = await serve(null);
+		assert.match(await (await post(url, rpc("tools/call", { name: "tenki_run_code", arguments: { language: "shell", code: "true" } }), as("short-outage"))).text(), /exitCode\\?":0/);
+		await until(() => api.of("TerminateSession").length === 1);
+	});
+	test("a sandbox run_code can no longer remove is deleted soon after it pauses", async () => {
+		ttl = 1;
+		callers["revoked-in-run"] = "user-a";
+		api.handlers.Run = () => ((mode = "revoked"), (checking = undefined), { exitCode: 0 });
+		const url = await serve(null);
+		await (await post(url, rpc("tools/call", { name: "tenki_run_code", arguments: { language: "shell", code: "true" } }), as("revoked-in-run"))).text();
+		await until(() => checking === "revoked-in-run");
+		checking = undefined;
+		await sleep(1200);
+		assert.equal(checking, undefined, "a rejected login is not checked again");
+		assert.equal(api.of("TerminateSession").length, 0);
+		assert.equal(api.last("CreateSession").pauseRetention, "60s");
+	});
 	test("one caller cannot cancel another's call, or use up its slots", async () => {
 		api.handlers.Run = () => sleep(3000, { exitCode: 0 }, { ref: false });
 		const url = await serve(null);

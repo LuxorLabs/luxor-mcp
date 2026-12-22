@@ -160,7 +160,7 @@ export async function execCaptured(client: TenkiClient, sessionId: string, comma
 /**
  * Boot a throwaway sandbox, run code, return its output, terminate it.
  * Small and short-lived by construction, so if the terminate is lost the
- * sandbox is paused within minutes.
+ * sandbox is paused within minutes and then deleted.
  */
 export async function runCode(
 	client: TenkiClient,
@@ -177,7 +177,7 @@ export async function runCode(
 		const owner = await client.resolveOwner();
 		const lifetime = Math.max(600, (opts.timeoutSeconds ?? 0) + 120);
 		const { session } = await client.createSession(
-			{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
+			{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, pauseRetention: "60s", waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
 			signal,
 		);
 		sessionId = session.id as string;

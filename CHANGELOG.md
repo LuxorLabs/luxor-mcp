@@ -6,6 +6,7 @@ All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). Thi
 
 - Credentials and requests are never forwarded to another address when Identity, the API or a sandbox endpoint answers with a redirect. A 307 or 308 within the API, or from `http` to `https`, still works.
 - If a login cannot be checked during a long call, the error says earlier steps may have taken effect, without internal details.
+- `tenki_run_code` removes its sandbox even if the login cannot be checked for a moment when the run ends. A sandbox it cannot remove is paused and then deleted, normally within about an hour, instead of keeping its paused state.
 
 ## [0.5.0] - 2026-12-22
 

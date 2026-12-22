@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type http from "node:http";
+import { LoginRejected } from "./client.js";
 import { readEnv } from "./env.js";
 
 const DEFAULT_SCOPE = "mcp";
@@ -146,7 +147,7 @@ export class OAuthTokenVerifier {
 				console.error(`luxor-mcp: ${e.message}`);
 				throw new Error("The login behind this connection could not be checked right now, so the call stopped. Earlier steps may have taken effect; check before repeating it.");
 			});
-			if (!renewed || authorizationBinding(renewed) !== binding) throw new Error("The login behind this connection is no longer valid. Reconnect the server.");
+			if (!renewed || authorizationBinding(renewed) !== binding) throw new LoginRejected("The login behind this connection is no longer valid. Reconnect the server.");
 			current = renewed;
 			return current.apiDelegationToken;
 		};
