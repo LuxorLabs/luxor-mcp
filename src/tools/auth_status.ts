@@ -34,7 +34,7 @@ export function describeCredential(env: NodeJS.ProcessEnv = process.env): Creden
 }
 
 const CREDENTIAL_HELP: Record<CredentialKind, string> = {
-	none: "No credential found. Set LUXOR_API_KEY (an lx_… API key) or LUXOR_AUTH_TOKEN (an ory_st_… session token) in the server's environment (TENKI_API_KEY / TENKI_AUTH_TOKEN still work as the legacy fallback), then restart it. MCP clients pass env through their server config, e.g. `claude mcp add tenki --env LUXOR_API_KEY=lx_… -- npx -y @tenkicloud/mcp`, or the \"env\" block in claude_desktop_config.json / .cursor/mcp.json.",
+	none: "No credential found. Set LUXOR_API_KEY (an lx_… API key) or LUXOR_AUTH_TOKEN (an ory_st_… session token) in the server's environment (TENKI_API_KEY / TENKI_AUTH_TOKEN still work as the legacy fallback), then restart it. MCP clients pass env through their server config, e.g. `claude mcp add luxor --env LUXOR_API_KEY=lx_… -- npx -y @luxorai/mcp`, or the \"env\" block in claude_desktop_config.json / .cursor/mcp.json.",
 	api_key: "Authenticated with an API key (Authorization: Bearer).",
 	oauth_session_token: "Authenticated with an ory_st_… session token (X-Session-Token). Session tokens expire; an API key is the stabler choice for a long-running server.",
 	session_cookie: "Authenticated with a session cookie (the token matched no known key or session prefix, so it is sent as a tenki_session cookie). If that is not what you intended, check the value.",
