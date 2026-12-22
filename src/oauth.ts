@@ -93,6 +93,13 @@ function stringArray(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+/** Why Identity refused, from the ErrorInfo detail of a Connect error. Its value is an encoded protobuf, where the reason appears as plain text. */
+function refusalReason(body: JsonRecord | undefined): string | undefined {
+	const details: unknown[] = Array.isArray(body?.details) ? body.details : [];
+	const values = details.map((d) => d as JsonRecord | null).filter((d) => d?.type === "google.rpc.ErrorInfo" && typeof d.value === "string");
+	return ["SERVICE_TOKEN_REJECTED", "MCP_LOGIN_REJECTED"].find((reason) => values.some((d) => Buffer.from(d!.value, "base64").includes(reason)));
+}
+
 /** The exchange response, or null when the identity service rejected the caller's token. Throws IdentityUnavailable for anything else. */
 async function exchange(url: string, init: RequestInit): Promise<JsonRecord | null> {
 	let status = 0;
@@ -106,8 +113,10 @@ async function exchange(url: string, init: RequestInit): Promise<JsonRecord | nu
 		/* handled below: no usable answer */
 	}
 	if (body && status >= 200 && status < 300) return body;
-	// Without a code the answer came from something in between. A bad service token has the same code as a bad login; only the message tells them apart.
-	const ownToken = /service token/i.test(String(body?.message ?? ""));
+	// Without a code the answer came from something in between. A refused service token has the same codes as a refused login; the reason tells them apart.
+	const reason = refusalReason(body);
+	// Identity releases without reasons say it only in the message.
+	const ownToken = reason ? reason === "SERVICE_TOKEN_REJECTED" : /service token/i.test(String(body?.message ?? ""));
 	if ((body?.code === "unauthenticated" || body?.code === "permission_denied") && !ownToken) return null;
 	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}${ownToken ? ": this server's service token was refused" : ""}`);
 }

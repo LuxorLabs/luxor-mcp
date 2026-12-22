@@ -192,6 +192,8 @@ describe("OAuth", () => {
 			if (mode === "html") return res.writeHead(502).end("<html>bad gateway</html>");
 			if (mode === "bad service token") return reply(401, { code: "unauthenticated", message: "invalid service token" });
 			if (mode === "service token without access") return reply(403, { code: "permission_denied", message: "service token not authorized for this procedure" });
+			if (mode === "reworded service token") return reply(401, { code: "unauthenticated", message: "caller refused", details: [{ type: "google.rpc.ErrorInfo", value: "ChZTRVJWSUNFX1RPS0VOX1JFSkVDVEVEEgt0ZW5raS5jbG91ZA" }] });
+			if (mode === "login reason") return reply(403, { code: "permission_denied", message: "not a service token problem", details: [null, { type: "google.rpc.ErrorInfo", value: "ChJNQ1BfTE9HSU5fUkVKRUNURUQSC3RlbmtpLmNsb3Vk" }] });
 			if (mode === "proxy 403") return res.writeHead(403).end("<html>forbidden</html>");
 			if (mode === "empty 401") return res.writeHead(401).end();
 			if (mode === "redirect") return res.writeHead(307, { Location: elsewhere }).end();
@@ -227,12 +229,17 @@ describe("OAuth", () => {
 		const bad = await post(url, rpc("tools/list"), as("nope"));
 		assert.equal(bad.status, 401);
 		assert.match(bad.headers.get("www-authenticate"), /resource_metadata=/);
-		for (mode of ["down", "html", "bad service token", "service token without access", "proxy 403", "empty 401", "incomplete"]) {
+		for (mode of ["down", "html", "bad service token", "service token without access", "reworded service token", "proxy 403", "empty 401", "incomplete"]) {
 			const out = await post(url, rpc("tools/list"), as("token-a"));
 			assert.equal(out.status, 503, mode);
 			assert.equal(out.headers.get("www-authenticate"), null);
 			assert.ok(out.headers.get("retry-after"));
 		}
+	});
+	test("Identity's reason decides, whatever its message says", async () => {
+		const url = await serve(null);
+		mode = "login reason";
+		assert.equal((await post(url, rpc("tools/list"), as("token-a"))).status, 401);
 	});
 	test("the exchange never follows a redirect", async () => {
 		let reached = 0;
