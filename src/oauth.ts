@@ -92,7 +92,7 @@ function stringArray(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-/** The exchange response, or null when the identity service rejected the token. */
+/** The exchange response, or null when the identity service rejected the caller's token. Throws IdentityUnavailable for anything else. */
 async function exchange(url: string, init: RequestInit): Promise<JsonRecord | null> {
 	let status = 0;
 	let body: JsonRecord | undefined;
@@ -104,9 +104,9 @@ async function exchange(url: string, init: RequestInit): Promise<JsonRecord | nu
 		/* handled below: no usable answer */
 	}
 	if (body && status >= 200 && status < 300) return body;
-	// Identity answers a bad service token with the same codes as a bad login; only the message tells them apart.
+	// Without a code the answer came from something in between. A bad service token has the same code as a bad login; only the message tells them apart.
 	const ownToken = /service token/i.test(String(body?.message ?? ""));
-	if ((status === 401 || status === 403) && !ownToken) return null;
+	if ((body?.code === "unauthenticated" || body?.code === "permission_denied") && !ownToken) return null;
 	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}${ownToken ? ": this server's service token was refused" : ""}`);
 }
 
