@@ -44,7 +44,7 @@ claude mcp add luxor --env LUXOR_API_KEY=lx_your_key_here -- npx -y @luxorai/mcp
 The repo doubles as a plugin marketplace. This prompts for your API key on install and stores it in your OS keychain, so there is no env var to manage:
 
 ```
-/plugin marketplace add LuxorLabs/tenki-mcp
+/plugin marketplace add LuxorLabs/luxor-mcp
 /plugin install luxor@luxor
 ```
 
@@ -111,12 +111,12 @@ No key yet? Start the server without one and ask the agent to check `tenki_auth_
 For development, or to run an unreleased change:
 
 ```bash
-git clone https://github.com/LuxorLabs/tenki-mcp.git && cd tenki-mcp
+git clone https://github.com/LuxorLabs/luxor-mcp.git && cd luxor-mcp
 npm install && npm run build
 LUXOR_API_KEY=lx_your_key_here node dist/index.js
 ```
 
-Substitute `node /absolute/path/to/tenki-mcp/dist/index.js` for the `npx` command in any of the configs above. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development loop.
+Substitute `node /absolute/path/to/luxor-mcp/dist/index.js` for the `npx` command in any of the configs above. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development loop.
 
 ### Environment variables
 
@@ -224,7 +224,7 @@ This server holds a Luxor API key and can run code + spend credits, so treat it 
 - **Audit:** `LUXOR_MCP_AUDIT=1` logs each tool call's name, argument names and outcome to stderr. Luxor's own audit log keeps the start of each command, with recognizable secrets removed, and the names of its environment variables: pass secrets in `env`, not in `command`.
 - **Untrusted output:** `tenki_run_code`/`tenki_exec`/`tenki_read_file` return output from untrusted code; clients should treat tool results as data, not instructions.
 
-Report vulnerabilities via a private [security advisory](https://github.com/LuxorLabs/tenki-mcp/security/advisories/new), not a public issue.
+Report vulnerabilities via a private [security advisory](https://github.com/LuxorLabs/luxor-mcp/security/advisories/new), not a public issue.
 
 ## Related
 

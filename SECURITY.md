@@ -4,7 +4,7 @@
 
 ## Reporting a vulnerability
 
-Please **do not** open a public issue for security reports. Open a private [GitHub security advisory](https://github.com/LuxorLabs/tenki-mcp/security/advisories/new), or email **hello@luxor.tech**. We'll acknowledge within a few business days.
+Please **do not** open a public issue for security reports. Open a private [GitHub security advisory](https://github.com/LuxorLabs/luxor-mcp/security/advisories/new), or email **hello@luxor.tech**. We'll acknowledge within a few business days.
 
 ## Trust boundaries (read this first)
 

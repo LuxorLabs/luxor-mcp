@@ -3,7 +3,7 @@
 Legacy name for the [`luxor`](../luxor/README.md) plugin, kept so existing `tenki@tenki` installs keep working. New installs should use `luxor`:
 
 ```
-/plugin marketplace add LuxorLabs/tenki-mcp
+/plugin marketplace add LuxorLabs/luxor-mcp
 /plugin install luxor@luxor
 ```
 
