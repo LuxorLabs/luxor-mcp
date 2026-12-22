@@ -415,5 +415,19 @@ const stop = (srv) => { srv.closeAllConnections?.(); srv.close(); };
 	}
 }
 
+// The session certificate stays with the endpoint the API named
+for (const status of [302, 307, 308]) {
+	let reached = 0;
+	const other = await startStub((req, res) => (reached++, json(res, 200, {})));
+	const { srv, url } = await startStub((req, res) => {
+		if (req.url.endsWith("/CreateSessionCredential")) return json(res, 200, { credential: { credential: "cert" }, dataPlaneEndpoint: `http://${req.headers.host}` });
+		res.writeHead(status, { location: other.url.replace("127.0.0.1", "localhost") }).end();
+	});
+	const msg = await new TenkiClient("tk_test", url).data("s1", "WriteFile", {}).then(() => "", (e) => e.message);
+	check(`a ${status} from a sandbox endpoint is an error, not followed`, reached === 0 && msg.includes(String(status)), `reached=${reached} msg=${msg}`);
+	stop(srv);
+	stop(other.srv);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

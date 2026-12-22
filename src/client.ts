@@ -432,7 +432,7 @@ export class TenkiClient {
 					.then((r) => ({ ...r, ok: r.status >= 200 && r.status < 300 }))
 					.catch((e) => {
 						if (!(e instanceof NotStarted)) throw e;
-						return this.fetchTextWithTimeout(url, { method: "POST", headers, body }, deadline, this.timeoutMs, method, signal, maxBodyBytes);
+						return this.fetchTextWithTimeout(url, { method: "POST", headers, body, redirect: "manual" }, deadline, this.timeoutMs, method, signal, maxBodyBytes);
 					});
 			} catch (e) {
 				if (attempt < MAX_RETRIES && !signal?.aborted && !(e instanceof ResponseTooLarge) && DATA_RETRYABLE_METHOD.test(method)) {
