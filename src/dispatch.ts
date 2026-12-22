@@ -3,7 +3,8 @@ import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 
-import { ApiError, type TenkiClient } from "./client.js";
+import type { TenkiClient } from "./client.js";
+import { ApiError } from "./errors.js";
 import { type ExposedTool, type Exposure, renameTools } from "./exposure.js";
 import { toolName } from "./toolNames.js";
 import type { ToolResult } from "./result.js";

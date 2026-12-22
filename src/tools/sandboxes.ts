@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { isClientAbort, type TenkiClient } from "../client.js";
+import type { TenkiClient } from "../client.js";
+import { isClientAbort } from "../errors.js";
 import { compact, filled, ok, sessionAck, sessionDetail, sessionRows } from "../result.js";
 import { defineTool } from "../tool.js";
 import {

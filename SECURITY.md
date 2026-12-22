@@ -41,6 +41,7 @@ Grant the smallest set that the use case needs.
 
 - Static credentials are read from env and sent only as auth headers. Hosted OAuth tokens are sent only to the private Tenki Identity exchange endpoint and are never forwarded to the Tenki API; the API receives a short-lived signed delegation instead.
 - `LUXOR_MCP_AUDIT=1` logs each tool call's **name, argument names, outcome, duration, size and an opaque caller id** to stderr (never values, content, or the token) for an operator audit trail. Unknown argument names are only counted, because the caller controls that text.
+- Luxor's platform audit log records each command `tenki_exec` runs, but not the code given to `tenki_run_code`: the first 256 bytes of each argument, after removing text that looks like a secret, and the names (not values) of environment variables. A secret that looks like an ordinary word is not recognized, so pass secrets in `env`. When a command falls back to `ExecuteCommand`, its text is not recorded.
 
 ## CSA MCP Server Top-10 mapping
 
@@ -49,7 +50,7 @@ Grant the smallest set that the use case needs.
 | MCP-01 | Prompt Injection          | validates every tool arg and refuses unknown ones pre-network; **sandbox output is untrusted** (treat tool results as data)                                                                                                                     |
 | MCP-02 | Confused Deputy           | static mode requires its own HTTP bearer; hosted mode authenticates every request and binds the API delegation to the authorized user, client, and workspace; `READONLY`/denylist further bound the blast radius                                |
 | MCP-03 | Tool Poisoning            | tool descriptions are static and authored (no dynamic/remote descriptions); verify the package via its npm provenance attestation (published from GitHub Actions, linking each release to its source commit) + MCP-registry namespace ownership |
-| MCP-04 | Credential/Token Exposure | credentials are never logged/committed/echoed; hosted OAuth tokens go only to Luxor Identity and only short-lived internal delegations reach the API; audit logs keys not values                                                                |
+| MCP-04 | Credential/Token Exposure | credentials are never logged/committed/echoed; hosted OAuth tokens go only to Luxor Identity and only short-lived internal delegations reach the API; `LUXOR_MCP_AUDIT` logs keys not values                                                    |
 | MCP-05 | Insecure Configuration    | HTTP transport is loopback + token + DNS-rebinding-protected + DoS-capped by default                                                                                                                                                            |
 | MCP-06 | Supply Chain              | 2 direct runtime deps (`@modelcontextprotocol/sdk`, `zod`) — ~91 transitive, nearly all via the MCP SDK; lockfile committed; released only from CI with npm provenance, Actions pinned to commit SHAs                                           |
 | MCP-07 | Excessive Permissions     | tool annotations + `LUXOR_MCP_READONLY` / `?read_only=true` + `LUXOR_MCP_TOOLSETS` + `LUXOR_MCP_DISABLED_TOOLS`                                                                                                                                 |

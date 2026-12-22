@@ -209,9 +209,9 @@ Hosted multi-tenant deployments instead use Luxor Identity's OAuth facade. The M
 
 ## How it works
 
-Luxor's API is **ConnectRPC**: JSON over HTTP/1.1, not REST. Every control-plane call is `POST https://api.luxor.ai/tenki.sandbox.v1.SandboxService/{Method}` with a lowerCamelCase JSON body. Per-session file I/O runs on a **separate data-plane endpoint** returned at create time, authenticated with a short-lived session certificate. This server owns both transports so the tools stay one-liners.
+Luxor's API is **ConnectRPC**: JSON over HTTP/1.1, not REST. Every control-plane call is `POST https://api.luxor.ai/tenki.sandbox.v1.SandboxService/{Method}` with a lowerCamelCase JSON body. Commands and file I/O run on a **separate data-plane endpoint** per sandbox, over one HTTP/2 connection, authenticated with a short-lived session certificate. This server owns both transports so the tools stay one-liners.
 
-Command output: `tenki_exec` and `tenki_run_code` write `stdout` and `stderr` to one file in the sandbox and read it back over the data plane, so a call waits for two requests. Each stream is capped (32 KiB by default); past the cap you get its head and tail, and the path of the full output in the sandbox.
+Command output: `tenki_exec` and `tenki_run_code` send the command and get its output and exit code back in one `Run` request, trimmed in the sandbox and compressed. Where HTTP/2 is not available, such as behind an HTTP proxy, they use `ExecuteCommand` and a file read instead. That happens only when the command certainly has not started, so a command never runs twice. If the connection drops halfway, you get an error that says the command may have run. Each stream is capped (32 KiB by default); past the cap you get its head and tail, and the path of the full output in the sandbox.
 
 The wire details are ported from the live-verified [n8n community node](https://github.com/opencolin/n8n-nodes-tenki).
 
@@ -221,7 +221,7 @@ This server holds a Luxor API key and can run code + spend credits, so treat it 
 
 - **Least privilege:** every tool carries a title and MCP annotations: `readOnlyHint` on reads, and `destructiveHint` on every tool that can overwrite, modify, interrupt or delete existing state (only tools that create, resume, extend, attach or keep alive without changing existing state are non-destructive). Run `LUXOR_MCP_READONLY=1` (or connect with `?read_only=true`) for an inspection-only server, choose [toolsets](#tools), or use `LUXOR_MCP_DISABLED_TOOLS=tenki_run_code,…` to drop specific tools.
 - **HTTP transport** is loopback-only by default and requires a bearer token to expose to a network (see [Host it over HTTP](#host-it-over-http)).
-- **Audit:** `LUXOR_MCP_AUDIT=1` logs each tool call's name, argument names and outcome to stderr.
+- **Audit:** `LUXOR_MCP_AUDIT=1` logs each tool call's name, argument names and outcome to stderr. Luxor's own audit log keeps the start of each command, with recognizable secrets removed, and the names of its environment variables: pass secrets in `env`, not in `command`.
 - **Untrusted output:** `tenki_run_code`/`tenki_exec`/`tenki_read_file` return output from untrusted code; clients should treat tool results as data, not instructions.
 
 Report vulnerabilities via a private [security advisory](https://github.com/LuxorLabs/tenki-mcp/security/advisories/new), not a public issue.

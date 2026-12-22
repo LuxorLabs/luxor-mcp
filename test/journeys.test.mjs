@@ -123,8 +123,9 @@ try {
 			throw new Error(`RED exited ${red.exitCode} but the failure signature is missing: stderr=${JSON.stringify(red.stderr)}`);
 		}
 
-		// Fix the bug (a+b), then re-run the SAME test → GREEN.
-		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return a + b\n" });
+		// Fix the bug, then re-run the SAME test → GREEN. The fix changes the file's length: Python reuses bytecode
+		// when size and whole-second mtime match, and these calls can land in the same second.
+		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return sum((a, b))\n" });
 		const green = await h.call("tenki_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
 		if (Number(green.exitCode) !== 0) throw new Error(`expected GREEN (exit 0); got exit ${green.exitCode}. stderr=${JSON.stringify(green.stderr)} captureError=${green.captureError ?? "-"}`);
 		if (!green.captureError && !String(green.stdout).includes("PASS")) {

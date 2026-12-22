@@ -14,7 +14,8 @@ Every tool and argument of 0.4 still works by name. What changes is what is list
 
 **Faster**
 
-- `tenki_exec` waits for two requests instead of three or more, and connections stay open between calls.
+- `tenki_exec` waits for one request instead of three or more. Output is compressed, so long output adds little.
+- Commands and file calls share one connection per sandbox, opened while the sandbox starts.
 - `tenki_run_code` no longer waits for its sandbox to be destroyed.
 
 **Commands and output**
@@ -22,6 +23,8 @@ Every tool and argument of 0.4 still works by name. What changes is what is list
 - `tenki_exec` accepts a shell command line in `command`, plus `cwd` and `env`.
 - A command that runs into `timeout_seconds` returns `timedOut: true`, exit code 124 and the output so far.
 - Long output keeps its head and tail, and says where the full output is.
+- If the connection is lost halfway, the error says the command may have run. A command is never sent twice.
+- Commands appear in Luxor's audit log, with recognizable secrets removed. Pass secrets in `env`.
 - Output is captured from container images whose working directory is not `/home/tenki`, and no files are left behind there.
 
 **Safer**

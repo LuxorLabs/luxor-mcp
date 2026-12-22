@@ -140,9 +140,9 @@ describe("URL scoping", () => {
 
 describe("cancellation", () => {
 	const slow = () => {
-		api.handlers.ExecuteCommand = () => sleep(5000, { execution: {} }, { ref: false });
+		api.handlers.Run = () => sleep(5000, { exitCode: 0 }, { ref: false });
 	};
-	const execCall = () => api.of("ExecuteCommand")[0];
+	const execCall = () => api.of("Run")[0];
 
 	test("a client that hangs up stops the request to the API", async () => {
 		slow();
@@ -162,14 +162,14 @@ describe("cancellation", () => {
 		const stop = new AbortController();
 		const args = { name: "tenki_exec", arguments: { session_id: SID, command: "x" } };
 		const cancelled = a.client.callTool(args, undefined, { signal: stop.signal }).catch((e) => e);
-		await until(() => api.of("ExecuteCommand").length === 1);
+		await until(() => api.of("Run").length === 1);
 		void b.client.callTool(args).catch(() => {});
-		await until(() => api.of("ExecuteCommand").length === 2);
+		await until(() => api.of("Run").length === 2);
 		stop.abort();
-		await until(() => api.of("ExecuteCommand")[0].aborted);
+		await until(() => api.of("Run")[0].aborted);
 		assert.ok((await cancelled) instanceof Error);
 		await sleep(100);
-		assert.equal(api.of("ExecuteCommand")[1].aborted, false);
+		assert.equal(api.of("Run")[1].aborted, false);
 		await b.client.close();
 	});
 });
@@ -260,18 +260,18 @@ describe("OAuth", () => {
 		assert.equal(api.of("GetSession").length, 0);
 	});
 	test("one caller cannot cancel another's call, or use up its slots", async () => {
-		api.handlers.ExecuteCommand = () => sleep(3000, { execution: {} }, { ref: false });
+		api.handlers.Run = () => sleep(3000, { exitCode: 0 }, { ref: false });
 		const url = await serve(null);
 		const session = { "mcp-session-id": "same" };
 		const quiet = (p) => p.then((r) => r.text()).catch(() => {});
 		void quiet(post(url, callExec("x", 7), { ...as("token-a"), ...session }));
-		await until(() => api.of("ExecuteCommand").length === 1);
+		await until(() => api.of("Run").length === 1);
 		await post(url, rpc("notifications/cancelled", { requestId: 7 }, null), { ...as("token-b"), ...session });
 		await sleep(100);
-		assert.equal(api.of("ExecuteCommand")[0].aborted, false);
+		assert.equal(api.of("Run")[0].aborted, false);
 
 		for (let i = 0; i < 31; i++) void quiet(post(url, callExec("x", 100 + i), as("token-a")));
-		await until(() => api.of("ExecuteCommand").length === 32);
+		await until(() => api.of("Run").length === 32);
 		const over = await post(url, rpc("tools/list"), as("token-a"));
 		assert.equal(over.status, 429);
 		assert.ok(over.headers.get("retry-after"));
@@ -279,7 +279,7 @@ describe("OAuth", () => {
 
 		await post(url, rpc("notifications/cancelled", { requestId: 7 }, null), { ...as("token-b"), ...session });
 	});
-	const slow = (ms = 3000) => (api.handlers.ExecuteCommand = () => sleep(ms, { execution: {} }, { ref: false }));
+	const slow = (ms = 3000) => (api.handlers.Run = () => sleep(ms, { exitCode: 0 }, { ref: false }));
 	const listStatus = async (url, token) => (await post(url, rpc("tools/list"), as(token))).status;
 
 	test("clients that leave while their login is checked do not use up slots", async () => {
@@ -306,11 +306,11 @@ describe("OAuth", () => {
 		assert.equal(await listStatus(url, "token-a"), 200);
 		const gone = new AbortController();
 		const p = post(url, batch(32), as("token-a"), { signal: gone.signal }).then((r) => r.text()).catch(() => {});
-		await until(() => api.of("ExecuteCommand").length === 32);
+		await until(() => api.of("Run").length === 32);
 		assert.equal(await listStatus(url, "token-a"), 429);
 		gone.abort();
 		await p;
-		await until(() => api.of("ExecuteCommand").every((c) => c.aborted));
+		await until(() => api.of("Run").every((c) => c.aborted));
 		await sleep(50);
 		const lists = `[${Array.from({ length: 32 }, (_, i) => rpc("tools/list", {}, i)).join(",")}]`;
 		assert.equal((await post(url, lists, as("token-a"))).status, 200, "every slot is free again");
@@ -321,7 +321,7 @@ describe("OAuth", () => {
 		clientIds["token-a2"] = "another-client";
 		const url = await serve(null);
 		for (let i = 0; i < 32; i++) void post(url, callExec("x", i), as(i % 2 ? "token-a" : "token-a2")).then((r) => r.text()).catch(() => {});
-		await until(() => api.of("ExecuteCommand").length === 32);
+		await until(() => api.of("Run").length === 32);
 		assert.equal(await listStatus(url, "token-a2"), 429);
 		assert.equal(await listStatus(url, "token-b"), 200);
 	});

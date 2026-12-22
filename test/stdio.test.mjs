@@ -41,21 +41,21 @@ describe("stdio shutdown", () => {
 	test("the end of input lets a running call finish and clean up", async (t) => {
 		const s = start(t);
 		s.child.stdin.write(HELLO + call(1, "tenki_run_code", { language: "shell", code: "sleep 1; echo hi" }));
-		await reached("ExecuteCommand");
+		await reached("Run");
 		s.child.stdin.end();
 		await s.exit;
 		assert.ok(s.answers().includes(1));
 		assert.equal(api.of("TerminateSession").length, 1);
 	});
-	for (const [phase, handlers] of [
-		["ExecuteCommand", { ExecuteCommand: () => sleep(8000, {}, { ref: false }) }],
-		["WriteFile", { WriteFile: () => sleep(8000, {}, { ref: false }) }],
+	for (const [phase, handlers, code = "sleep 30"] of [
+		["Run", { Run: () => sleep(8000, { exitCode: 0 }, { ref: false }) }],
+		["WriteFile", { WriteFile: () => sleep(8000, {}, { ref: false }) }, `sleep 30 # ${"x".repeat(200_000)}`],
 		["GetSession", { CreateSession: () => ({ session: { id: "s", state: "SESSION_STATE_CREATING" } }), GetSession: () => ({ session: { id: "s", state: "SESSION_STATE_CREATING" } }), TerminateSession: () => ({}) }],
 	]) {
 		test(`a signal during ${phase} still terminates the throwaway sandbox, at once`, async (t) => {
 			api.handlers = handlers;
 			const s = start(t);
-			s.child.stdin.write(HELLO + call(1, "tenki_run_code", { language: "shell", code: "sleep 30" }));
+			s.child.stdin.write(HELLO + call(1, "tenki_run_code", { language: "shell", code }));
 			await reached(phase);
 			const signalled = performance.now();
 			s.child.kill("SIGTERM");

@@ -25,3 +25,10 @@ export function extendKeepAlive(): boolean {
 	}
 	return extended;
 }
+
+/** Whether Node sends requests through a proxy (NODE_USE_ENV_PROXY). */
+export function fetchUsesProxy(): boolean {
+	void new Request("http://localhost/");
+	const store = globalThis as unknown as Record<symbol, { constructor: { name: string } } | undefined>;
+	return DISPATCHERS.some((key) => /Proxy/.test(store[key]?.constructor.name ?? ""));
+}

@@ -1,11 +1,14 @@
 /**
- * Running a command and getting its output back in one file read.
+ * Running a command and getting its output back in one piece.
  *
- * ExecuteCommand returns only an exit code, so a wrapper script redirects the
- * command's streams to files and packs the exit code, sizes and (capped) output
- * into one result file. The command and its arguments reach the wrapper as data
- * in an environment variable: never spliced into the script, and absent from
- * the wrapper's own argv, where `pkill -f name` would find them and kill it.
+ * A wrapper script redirects the command's streams to files and packs the exit
+ * code, sizes and (capped) output into one result, so output size costs nothing
+ * and a background child holding a stream does not hold the call. The result
+ * goes to the wrapper's stdout, or to a file where only an exit code comes back.
+ *
+ * The command reaches the wrapper as data in an environment variable: never
+ * spliced into the script, and absent from the wrapper's own argv, where
+ * `pkill -f name` would find it and kill the wrapper.
  */
 import { completeEnd } from "./text.js";
 
@@ -35,14 +38,20 @@ export interface ExecResult {
 }
 
 const ARGV_VAR = "_LUXOR_EXEC_ARGV";
+const FILE_VAR = "_LUXOR_EXEC_FILE";
+/** Linux takes at most 128 KiB per environment string. */
+const MAX_INLINE_FILE_BYTES = 100_000;
 /** The only directory the file API can always reach. Images without it use their working directory. */
 const FILE_API_HOME = "/home/tenki";
 
 /**
- * Becomes the command. $1 = cwd, $2 = 1 when the command came without arguments,
- * so unless it names an executable it is a shell command line.
+ * Becomes the command. $1 = file to write first, $2 = cwd, $3 = 1 when the
+ * command came without arguments, so unless it names an executable it is a
+ * shell command line.
  */
 const RUN_SCRIPT = `eval "set -- $${ARGV_VAR}"; unset ${ARGV_VAR}
+if [ -n "$1" ]; then printf %s "$${FILE_VAR}" >"$1" || exit; unset ${FILE_VAR}; fi
+shift
 if [ -n "$1" ]; then cd -- "$1" || exit; fi
 if [ "$2" = 1 ] && ! command -v "$3" >/dev/null 2>&1; then if command -v bash >/dev/null 2>&1; then exec bash -c "$3"; else exec sh -c "$3"; fi; fi
 shift 2
@@ -50,25 +59,32 @@ case $(command -v "$1" 2>/dev/null) in */*) exec "$@";; esac
 "$@"`;
 
 /**
- * POSIX sh (dash, bash, busybox). argv: id timeout cap head run-script
+ * The audit log keeps a command's arguments but not its environment, so the
+ * command is passed here as well. Replacing itself keeps it out of the process list.
+ */
+const LAUNCH_SCRIPT = 'exec sh -c "$1" sh "$2" "$3" "$4" "$5" "$6" "$7"';
+
+/**
+ * POSIX sh (dash, bash, busybox). argv: id timeout cap head run-script result ("-" for stdout)
  * - `timeout` kills the command's whole process group (busybox: only the command) and keeps partial output; without that utility the command
  *   replaces this shell, so the API's own deadline kills it and not just a wrapper.
  * - `head -c` instead of cat: a background child may still be writing. BSD head refuses a count of 0.
  * - The stream files go only once the result is wholly written, so a full disk loses nothing.
  */
 export const EXEC_SCRIPT = `_lx_d=${FILE_API_HOME}; if [ ! -d "$_lx_d" ] || [ ! -w "$_lx_d" ]; then _lx_d=$PWD; fi
-_lx_b=$_lx_d/.mcp-exec-$1 _lx_t=$2 _lx_m=$3 _lx_h=$4 _lx_r=$5
+_lx_b=$_lx_d/.mcp-exec-$1 _lx_t=$2 _lx_m=$3 _lx_h=$4 _lx_r=$5 _lx_w=$6
 _lx_run() {
 if [ "$_lx_t" -gt 0 ]; then timeout -k 2 5 true 2>/dev/null || exec sh -c "$_lx_r"; timeout -k 2 "$_lx_t" sh -c "$_lx_r"; else sh -c "$_lx_r"; fi
 }
 _lx_s=$(date +%s)
-_lx_run >"$_lx_b.out" 2>"$_lx_b.err"
+_lx_run </dev/null >"$_lx_b.out" 2>"$_lx_b.err"
 _lx_c=$? _lx_x=0
 case $_lx_c in 124|137|143) if [ "$_lx_t" -gt 0 ] && [ $(($(date +%s)-_lx_s)) -ge "$_lx_t" ]; then _lx_x=1; fi;; esac
 if [ ! -f "$_lx_b.out" ] || [ ! -f "$_lx_b.err" ]; then exit $_lx_c; fi
 _lx_o=$(($(wc -c <"$_lx_b.out"))) _lx_e=$(($(wc -c <"$_lx_b.err")))
 _lx_put() { if [ "$2" -eq 0 ]; then :; elif [ "$2" -le "$_lx_m" ]; then head -c "$2" "$1"; else head -c "$_lx_h" "$1" && tail -c $((_lx_m-_lx_h)) "$1"; fi; }
-{ printf '${MAGIC} %s %s %s %s %s\\n' "$_lx_c" "$_lx_x" "$_lx_o" "$_lx_e" "$_lx_d" && _lx_put "$_lx_b.out" "$_lx_o" && _lx_put "$_lx_b.err" "$_lx_e"; } >"$_lx_b.res" 2>/dev/null || exit $_lx_c
+_lx_pack() { printf '${MAGIC} %s %s %s %s %s\\n' "$_lx_c" "$_lx_x" "$_lx_o" "$_lx_e" "$_lx_d" && _lx_put "$_lx_b.out" "$_lx_o" && _lx_put "$_lx_b.err" "$_lx_e"; }
+if [ "$_lx_w" = - ]; then _lx_pack 2>/dev/null || exit $_lx_c; else _lx_pack >"$_lx_b.res" 2>/dev/null || exit $_lx_c; fi
 if [ "$_lx_o" -le "$_lx_m" ]; then rm -f "$_lx_b.out"; fi
 if [ "$_lx_e" -le "$_lx_m" ]; then rm -f "$_lx_b.err"; fi
 exit $_lx_c`;
@@ -79,14 +95,19 @@ export interface ExecOptions {
 	env?: Record<string, string>;
 	timeoutSeconds?: number;
 	maxOutputBytes?: number;
+	/** Written before the command starts, relative to the home directory. Must be {@link inlineable}. */
+	file?: { name: string; text: string };
 }
+
+/** Whether a file can travel with the command instead of in a request of its own. */
+export const inlineable = (text: string): boolean => Buffer.byteLength(text) <= MAX_INLINE_FILE_BYTES && !text.includes("\0");
 
 export interface CapturePlan {
 	resultPath: string;
 	outPath: string;
 	errPath: string;
 	cap: number;
-	argv: string[];
+	argv(result: "file" | "stdout"): string[];
 	env: Record<string, string>;
 }
 
@@ -103,8 +124,12 @@ export function planCapture(command: string, opts: ExecOptions): CapturePlan {
 		outPath: `${base}.out`,
 		errPath: `${base}.err`,
 		cap,
-		argv: ["-c", EXEC_SCRIPT, "sh", id, String(opts.timeoutSeconds ?? 0), String(cap), String(headBytes(cap)), RUN_SCRIPT],
-		env: { ...opts.env, [ARGV_VAR]: [cwd, args.length ? "0" : "1", command, ...args].map(quote).join(" ") },
+		argv: (result) => ["-c", LAUNCH_SCRIPT, "sh", EXEC_SCRIPT, id, String(opts.timeoutSeconds ?? 0), String(cap), String(headBytes(cap)), RUN_SCRIPT, result === "stdout" ? "-" : "file", command, ...args],
+		env: {
+			...opts.env,
+			...(opts.file ? { [FILE_VAR]: Buffer.from(opts.file.text).toString("utf8") } : {}),
+			[ARGV_VAR]: [opts.file?.name ?? "", cwd, args.length ? "0" : "1", command, ...args].map(quote).join(" "),
+		},
 	};
 }
 
@@ -137,7 +162,7 @@ export interface Captured {
 	home: string;
 }
 
-/** Parse the result file; undefined when it is not a whole one (the wrapper was killed, or the disk filled up). */
+/** Parse a packed result; undefined when it is not a whole one (the wrapper was killed, or the disk filled up). */
 export function parseCapture(file: Buffer, cap: number): Captured | undefined {
 	const eol = file.indexOf(0x0a);
 	const header = eol < 0 ? null : new RegExp(`^${MAGIC} (\\d+) ([01]) (\\d+) (\\d+) (.*)$`).exec(file.subarray(0, eol).toString("utf8"));

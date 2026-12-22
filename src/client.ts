@@ -2,15 +2,20 @@
  * TenkiClient — a client for the Luxor Agent Cloud API.
  *
  * The API is ConnectRPC (JSON over HTTP/1.1). Control-plane calls are
- * `POST {baseUrl}/tenki.sandbox.v1.SandboxService/{Method}`. File I/O goes to a
- * per-sandbox data-plane endpoint, authenticated with a short-lived session
- * certificate that the control plane mints.
+ * `POST {baseUrl}/tenki.sandbox.v1.SandboxService/{Method}`. File I/O and
+ * commands go to a per-sandbox data-plane endpoint, authenticated with a
+ * short-lived session certificate that the control plane mints.
  */
 
-import { type ExecOptions, type ExecResult, headAndTail, parseCapture, planCapture, renderStream } from "./capture.js";
+import type { ExecOptions, ExecResult } from "./capture.js";
 import { isApiKey } from "./env.js";
+import { ApiError, clientAbort, isClientAbort } from "./errors.js";
+import { execCaptured, type Language, runCode } from "./exec.js";
+import { NotStarted, postHttp2, ResponseTooLarge, warm } from "./http2.js";
 
 export type { ExecResult } from "./capture.js";
+export { ApiError, isClientAbort } from "./errors.js";
+export type { Language } from "./exec.js";
 
 const CONTROL_SERVICE = "tenki.sandbox.v1.SandboxService";
 const DATA_SERVICE = "tenki.sandbox.v1.SandboxSessionDataPlaneService";
@@ -46,12 +51,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 630_000; // runCode's 600s hard cap + margin
 const EXEC_TIMEOUT_MARGIN_MS = 30_000; // headroom over a command's own timeout
 const CREATE_WAIT_READY_TIMEOUT_MS = 90_000; // server holds wait_ready up to 60s + margin
-/** Our in-guest `timeout` should fire before the API's deadline, which loses partial output. */
-const API_TIMEOUT_GRACE_SECONDS = 5;
 const OWNER_TTL_MS = 300_000;
-/** Largest stream pulled whole when a command was killed before it could pack its own output. */
-const MAX_FALLBACK_READ_BYTES = 8 * 1024 * 1024;
-const MAX_CAPTURE_HEADER_BYTES = 4_096;
 
 /**
  * Methods whose RPC does not return until a long storage/VM operation finishes,
@@ -81,21 +81,6 @@ const MAX_CAPTURE_HEADER_BYTES = 4_096;
  */
 const SLOW_METHOD = /^(CreateSnapshot|PauseSession|ForkSession|ResumeSession)$/;
 
-/** The API answered with an error. */
-export class ApiError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-		readonly code: string,
-		readonly details: unknown[] = [],
-	) {
-		super(message);
-		this.name = "ApiError";
-	}
-}
-
-class ResponseTooLarge extends Error {}
-
 /** For a body whose size a sandbox controls: stop at the size it should have. */
 async function textUpTo(res: Response, max: number, what: string): Promise<string> {
 	const chunks: Uint8Array[] = [];
@@ -108,14 +93,6 @@ async function textUpTo(res: Response, max: number, what: string): Promise<strin
 	return Buffer.concat(chunks).toString("utf8");
 }
 
-/**
- * True when the call ended on THIS side — the client's deadline or an MCP-side
- * cancel — so the server never answered and the operation may still complete.
- * A server error never carries the marker, even when its message says "timed out".
- */
-export function isClientAbort(e: unknown): boolean {
-	return typeof (e as { clientAbort?: unknown })?.clientAbort === "string";
-}
 const DEFAULT_SLOW_TIMEOUT_MS = 600_000;
 
 // Session-credential cache lifetime handling: a credential whose expiry the API
@@ -126,8 +103,6 @@ const DEFAULT_SLOW_TIMEOUT_MS = 600_000;
 const DEFAULT_CRED_TTL_MS = 300_000;
 const CRED_EXPIRY_SKEW_MS = 30_000;
 const MIN_CRED_TTL_MS = 5_000; // floor for the skewed expiry of a short-lived credential
-
-export type Language = "shell" | "python" | "javascript";
 
 interface CachedCredential {
 	endpoint: string;
@@ -189,12 +164,6 @@ function authHeaders(token: string): Record<string, string> {
 	return { Cookie: `tenki_session=${t}` };
 }
 
-const INTERPRETERS: Record<Language, { file: string; command: string }> = {
-	shell: { file: "main.sh", command: "sh" },
-	python: { file: "main.py", command: "python3" },
-	javascript: { file: "main.js", command: "node" },
-};
-
 /** Cleanup no caller waited for. Shared, because a hosted server makes a client per request. */
 const pending = new Set<Promise<unknown>>();
 
@@ -224,7 +193,8 @@ export class TenkiClient {
 		this.cache = opts.cache ?? new ClientCache();
 	}
 
-	private background(work: Promise<unknown>): void {
+	/** Work no caller waits for, but a stopping server does. */
+	background(work: Promise<unknown>): void {
 		const tracked = work.catch(() => {}).finally(() => pending.delete(tracked));
 		pending.add(tracked);
 	}
@@ -238,7 +208,7 @@ export class TenkiClient {
 	 * ExecuteCommand blocks until the command finishes, so its timeout follows
 	 * the command's own timeout (plus margin) instead of the unary default.
 	 */
-	private timeoutFor(method: string, body: Record<string, unknown>): number {
+	timeoutFor(method: string, body: Record<string, unknown>): number {
 		// With `async: true` these RPCs return once the work is accepted, so the
 		// long storage budget would only delay a genuinely hung call.
 		if (SLOW_METHOD.test(method)) return body.async === true ? this.timeoutMs : this.slowTimeoutMs;
@@ -275,10 +245,10 @@ export class TenkiClient {
 		} catch (e) {
 			const name = (e as Error)?.name;
 			if (cancel?.aborted && !timeout.aborted) {
-				throw Object.assign(new Error(`${what} was cancelled by the MCP client before it returned.`), { clientAbort: "cancelled" });
+				throw clientAbort("cancelled", `${what} was cancelled by the MCP client before it returned.`);
 			}
 			if (name === "TimeoutError" || name === "AbortError") {
-				throw Object.assign(new Error(`${what} timed out after ${budgetMs}ms with no response.`), { clientAbort: "timeout" });
+				throw clientAbort("timeout", `${what} timed out after ${budgetMs}ms with no response.`);
 			}
 			throw e;
 		}
@@ -387,7 +357,7 @@ export class TenkiClient {
 	 * calls on a cold cache share one mint instead of each paying a
 	 * control-plane round trip for its own certificate.
 	 */
-	private async credentialFor(sessionId: string): Promise<CachedCredential> {
+	async credentialFor(sessionId: string): Promise<CachedCredential> {
 		const cached = this.cache.credentials.get(sessionId);
 		if (cached && cached.expiresAt > Date.now()) return cached;
 
@@ -409,7 +379,8 @@ export class TenkiClient {
 
 	private storeCredential(sessionId: string, resp: Record<string, any>): CachedCredential {
 		const cred = (resp.credential as Record<string, any>) ?? resp;
-		const token = (cred.credential ?? cred.token) as string;
+		// The API ends certificates in a newline, which HTTP/2 does not allow in a header.
+		const token = String(cred.credential ?? cred.token ?? "").trim();
 		const endpoint = (resp.dataPlaneEndpoint ?? resp.data_plane_endpoint ?? resp.routeStatus?.endpoint) as
 			| string
 			| undefined;
@@ -436,8 +407,7 @@ export class TenkiClient {
 	/**
 	 * Unary data-plane call. The inner request is wrapped as
 	 * `{ request: { sessionId, ...request } }`. This is the path behind every
-	 * file tool AND how tenki_exec reads back its own output, so it gets the
-	 * same treatment as the control plane: one shared deadline, rate limits
+	 * file tool, so it gets the same treatment as the control plane: one shared deadline, rate limits
 	 * retried for every method, transient/gateway/transport failures retried
 	 * for read-shaped methods. A stale-certificate failure (401/unauthenticated
 	 * — the cert may have expired server-side regardless of its stated expiry)
@@ -456,23 +426,14 @@ export class TenkiClient {
 			const url = `${cred.endpoint.replace(/\/+$/, "")}/${DATA_SERVICE}/${method}`;
 			let res: { ok: boolean; status: number; headers: Headers; text: string };
 			try {
-				res = await this.fetchTextWithTimeout(
-					url,
-					{
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							"Connect-Protocol-Version": "1",
-							"x-tenki-session-cert": cred.token,
-						},
-						body: JSON.stringify({ request: { sessionId, ...request } }),
-					},
-					deadline,
-					this.timeoutMs,
-					method,
-					signal,
-					maxBodyBytes,
-				);
+				const headers = { "Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-tenki-session-cert": cred.token };
+				const body = JSON.stringify({ request: { sessionId, ...request } });
+				res = await postHttp2(url, { headers, body, budgetMs: Math.max(1, deadline - Date.now()), statedBudgetMs: this.timeoutMs, signal, maxBodyBytes, what: method })
+					.then((r) => ({ ...r, ok: r.status >= 200 && r.status < 300 }))
+					.catch((e) => {
+						if (!(e instanceof NotStarted)) throw e;
+						return this.fetchTextWithTimeout(url, { method: "POST", headers, body }, deadline, this.timeoutMs, method, signal, maxBodyBytes);
+					});
 			} catch (e) {
 				if (attempt < MAX_RETRIES && !signal?.aborted && !(e instanceof ResponseTooLarge) && DATA_RETRYABLE_METHOD.test(method)) {
 					const wait = this.backoffMs(attempt++, null);
@@ -575,7 +536,7 @@ export class TenkiClient {
 		const session = (resp.session as Record<string, any>) ?? resp;
 		const id = (session.id ?? resp.sessionId) as string | undefined;
 		if (!id) throw new Error("CreateSession returned no sandbox id.");
-		if (resp.credential && (resp.dataPlaneEndpoint ?? resp.data_plane_endpoint)) this.storeCredential(id, resp);
+		if (resp.credential && (resp.dataPlaneEndpoint ?? resp.data_plane_endpoint)) warm(this.storeCredential(id, resp).endpoint);
 		return { session: { ...session, id }, warnings: Array.isArray(resp.warnings) ? resp.warnings : [] };
 	}
 
@@ -609,8 +570,8 @@ export class TenkiClient {
 	async readFileBytes(sessionId: string, path: string, opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
 		const maxBody = opts.maxBytes === undefined ? undefined : Math.ceil((opts.maxBytes * 4) / 3) + 1024; // base64 in JSON
 		const resp = await this.data(sessionId, "ReadFile", { path }, opts.signal, maxBody);
-		const content = (resp.content ?? resp.data ?? resp.file?.content ?? "") as string;
-		return content ? Buffer.from(content, "base64") : Buffer.alloc(0);
+		const content: unknown = resp.content ?? resp.data ?? resp.file?.content;
+		return typeof content === "string" ? Buffer.from(content, "base64") : Buffer.alloc(0);
 	}
 
 	async readTextFile(sessionId: string, path: string): Promise<string> {
@@ -622,106 +583,11 @@ export class TenkiClient {
 		return this.data(sessionId, "WriteFile", { path, content }, signal);
 	}
 
-	/**
-	 * Run a command and return its exit code and output. See capture.ts for how
-	 * output gets back. Truncation does not affect `ok`; failing to read the
-	 * output does, because empty streams next to exit 0 would look like success.
-	 */
-	async execCaptured(sessionId: string, command: string, opts: ExecOptions = {}, signal?: AbortSignal): Promise<ExecResult> {
-		const plan = planCapture(command, opts);
-		const timeout = opts.timeoutSeconds ? { timeout: `${opts.timeoutSeconds + API_TIMEOUT_GRACE_SECONDS}s` } : {};
-		// Minted alongside the command, so a cold cache costs no extra round trip. Errors surface on the read.
-		this.credentialFor(sessionId).catch(() => {});
-		const resp = await this.control(
-			"ExecuteCommand",
-			{ sessionId, command: "sh", args: plan.argv, env: plan.env, ...timeout },
-			undefined,
-			signal,
-		);
-		const execution = (resp.execution as Record<string, any>) ?? resp;
-		// proto3 omits zero values, so an absent code is 0; an unparseable one must not pass for success.
-		const rawExit = Number(execution.exitCode ?? 0);
-		const exitCode = Number.isFinite(rawExit) ? Math.trunc(rawExit) : -1;
-		const apiTimedOut = String(execution.status ?? "").includes("TIMED_OUT");
-
-		let captured: ReturnType<typeof parseCapture>;
-		let captureError: string | undefined;
-		try {
-			const file = await this.readFileBytes(sessionId, plan.resultPath, { maxBytes: 2 * plan.cap + MAX_CAPTURE_HEADER_BYTES, signal }).catch((e: unknown) => {
-				if (e instanceof ApiError && (e.code === "not_found" || e.status === 404)) return undefined;
-				throw e;
-			});
-			captured = (file && parseCapture(file, plan.cap)) ?? (await this.readUnpacked(sessionId, plan));
-		} catch (e) {
-			captureError = (e as Error).message;
-		}
-		const out = captured ?? { exitCode, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), stdoutTotal: 0, stderrTotal: 0, home: "" };
-		const outTruncated = out.stdoutTotal > plan.cap;
-		const errTruncated = out.stderrTotal > plan.cap;
-		const at = (path: string) => (out.home ? `${out.home}${path.slice(path.lastIndexOf("/"))}` : path);
-		this.background(this.removeQuietly(sessionId, [plan.resultPath, ...(out.home ? [] : [...(outTruncated ? [] : [plan.outPath]), ...(errTruncated ? [] : [plan.errPath])])]));
-
-		return {
-			exitCode,
-			ok: exitCode === 0 && !captureError,
-			stdout: renderStream(out.stdout, out.stdoutTotal, plan.cap, at(plan.outPath)),
-			stderr: renderStream(out.stderr, out.stderrTotal, plan.cap, at(plan.errPath)),
-			...(apiTimedOut || out.timedOut ? { timedOut: true } : {}),
-			...(captureError ? { captureError } : {}),
-			...(outTruncated ? { stdoutTruncated: true, stdoutPath: at(plan.outPath) } : {}),
-			...(errTruncated ? { stderrTruncated: true, stderrPath: at(plan.errPath) } : {}),
-		};
+	execCaptured(sessionId: string, command: string, opts?: ExecOptions, signal?: AbortSignal): Promise<ExecResult> {
+		return execCaptured(this, sessionId, command, opts, signal);
 	}
 
-	/** The wrapper was killed before it packed the output: read the stream files it left behind. */
-	private async readUnpacked(sessionId: string, plan: { outPath: string; errPath: string; cap: number }) {
-		const read = async (path: string) => {
-			const size = Number((await this.data(sessionId, "Stat", { path })).size ?? 0);
-			if (size > MAX_FALLBACK_READ_BYTES) throw new Error(`output is ${size} bytes; read it in the sandbox at ${path}`);
-			const bytes = await this.readFileBytes(sessionId, path);
-			return { bytes: headAndTail(bytes, plan.cap), total: bytes.length };
-		};
-		const [out, err] = await Promise.all([read(plan.outPath), read(plan.errPath)]);
-		return { exitCode: -1, timedOut: false, stdout: out.bytes, stderr: err.bytes, stdoutTotal: out.total, stderrTotal: err.total, home: "" };
-	}
-
-	private async removeQuietly(sessionId: string, paths: string[]): Promise<void> {
-		await Promise.allSettled(paths.map((path) => this.data(sessionId, "Remove", { path })));
-	}
-
-	/**
-	 * Boot a throwaway sandbox, run code, return its output, terminate it.
-	 * Small and short-lived by construction, so if the terminate is lost the
-	 * sandbox is paused within minutes.
-	 */
-	async runCode(
-		language: Language,
-		code: string,
-		opts: { env?: Record<string, string>; timeoutSeconds?: number; maxOutputBytes?: number } = {},
-		signal?: AbortSignal,
-	): Promise<ExecResult> {
-		// Shutdown waits for this call too, so that it gets to terminate its sandbox.
-		let finished = () => {};
-		this.background(new Promise<void>((resolve) => (finished = resolve)));
-		let sessionId: string | undefined;
-		try {
-			const owner = await this.resolveOwner();
-			const lifetime = Math.max(600, (opts.timeoutSeconds ?? 0) + 120);
-			const { session } = await this.createSession(
-				{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
-				signal,
-			);
-			sessionId = session.id as string;
-			await this.untilRunning(session, signal);
-			const { file, command } = INTERPRETERS[language];
-			await this.writeTextFile(sessionId, file, code, signal);
-			const { stdoutPath, stderrPath, ...result } = await this.execCaptured(sessionId, command, { args: [file], ...opts }, signal);
-			// The full output dies with the sandbox, so do not point at it.
-			const gone = (text: string, path?: string) => (path ? text.replace(`; full output in the sandbox at ${path}`, "") : text);
-			return { ...result, stdout: gone(result.stdout, stdoutPath), stderr: gone(result.stderr, stderrPath) };
-		} finally {
-			if (sessionId) this.background(this.control("TerminateSession", { sessionId }));
-			finished();
-		}
+	runCode(language: Language, code: string, opts?: { env?: Record<string, string>; timeoutSeconds?: number; maxOutputBytes?: number }, signal?: AbortSignal): Promise<ExecResult> {
+		return runCode(this, language, code, opts, signal);
 	}
 }
