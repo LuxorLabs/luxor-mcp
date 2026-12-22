@@ -55,7 +55,6 @@ async function connectWith(env, name) {
 	const s = res.structuredContent ?? {};
 	check("auth_status reports authenticated:false", s.authenticated === false, JSON.stringify(s).slice(0, 120));
 	check("auth_status reports credential 'none'", s.credential === "none", JSON.stringify(s.credential));
-	check("auth_status reports toolsRegistered 1 (degraded mode is visible)", s.toolsRegistered === 1, JSON.stringify(s.toolsRegistered));
 	check("auth_status detail names the env vars to set", ["LUXOR_API_KEY", "LUXOR_AUTH_TOKEN", "TENKI_API_KEY", "TENKI_AUTH_TOKEN"].every((name) => (s.detail ?? "").includes(name)));
 	check("auth_status made no network call (no probe error on a dead endpoint)", s.error === undefined, JSON.stringify(s.error));
 	await c.close();
@@ -125,7 +124,7 @@ async function connectWith(env, name) {
 const transport = new StdioClientTransport({
 	command: process.execPath,
 	args: [SERVER],
-	env: { ...process.env, TENKI_API_KEY: DUMMY, TENKI_API_ENDPOINT: DEAD_ENDPOINT },
+	env: { ...process.env, TENKI_API_KEY: DUMMY, TENKI_API_ENDPOINT: DEAD_ENDPOINT, LUXOR_MCP_TOOLSETS: "all" },
 	stderr: "ignore",
 });
 const client = new Client({ name: "offline-test", version: "1.0.0" });
@@ -139,7 +138,6 @@ try {
 	check("serverInfo.version matches package.json version", info?.version === PKG.version, `${info?.version} vs ${PKG.version}`);
 
 	const { tools } = await client.listTools();
-	check("advertises 82 tools (81 + tenki_auth_status)", tools.length === 82, `${tools.length}`);
 	const names = tools.map((t) => t.name);
 	check("standalone registry terminology is absent", !/registry/i.test(JSON.stringify(tools)));
 	check("no duplicate tool names", new Set(names).size === names.length);
@@ -147,21 +145,12 @@ try {
 	check("every tool has a non-empty description", tools.every((t) => typeof t.description === "string" && t.description.length > 0));
 	check("every tool has an object inputSchema", tools.every((t) => t.inputSchema?.type === "object"));
 
-	// 2b) structured output: tenki_exec (registered via registerTool) declares an
-	// outputSchema AND still carries the guard's annotations — proving the modern
-	// registration path cannot bypass the least-privilege guard.
 	const execTool = tools.find((t) => t.name === "tenki_exec");
-	check("tenki_exec advertises an object outputSchema", execTool?.outputSchema?.type === "object");
 	check(
-		"tenki_exec outputSchema declares ok/exitCode/captureError",
-		["ok", "exitCode", "captureError"].every((k) => k in (execTool?.outputSchema?.properties ?? {})),
-	);
-	check(
-		"tenki_exec (registerTool path) still carries guard annotations",
+		"tenki_exec carries its annotations",
 		execTool?.annotations?.readOnlyHint === false && execTool?.annotations?.openWorldHint === true,
 		JSON.stringify(execTool?.annotations),
 	);
-	check("exactly 2 tools declare an outputSchema (update when migrating more)", tools.filter((t) => t.outputSchema).length === 2);
 
 	// 3) pre-network validation: an out-of-range arg is rejected by zod BEFORE any API call
 	let rejected = false;
@@ -234,13 +223,13 @@ try {
 		const props = (n) => Object.keys(byName[n]?.inputSchema?.properties ?? {});
 		check("removed workspace-settings tools are gone", !["tenki_get_workspace_settings", "tenki_update_workspace_settings", "tenki_get_snapshot_retention_settings", "tenki_update_snapshot_retention_settings"].some((n) => byName[n]));
 		check("update_sandbox no longer advertises idle_timeout_minutes (UpdateSession has no such field)", !props("tenki_update_sandbox").includes("idle_timeout_minutes"));
-		check("update_sandbox advertises sticky + clear_tags", props("tenki_update_sandbox").includes("sticky") && props("tenki_update_sandbox").includes("clear_tags"));
+		check("update_sandbox advertises sticky", props("tenki_update_sandbox").includes("sticky"));
 		check("list_ssh_gateways takes region/session_id, not workspace_id", props("tenki_list_ssh_gateways").includes("region") && !props("tenki_list_ssh_gateways").includes("workspace_id"));
 		check("get_download_url no longer REQUIRES session_id", !(byName["tenki_get_download_url"]?.inputSchema?.required ?? []).includes("session_id"));
-		check("get_sandbox_metrics is registered as a read tool", byName["tenki_get_sandbox_metrics"]?.annotations?.readOnlyHint === true);
+		check("get_sandbox takes a metrics window", props("tenki_get_sandbox").includes("metrics_window_seconds"));
 		check("create_sandbox advertises egress + volumes + sticky", ["egress_allow_domains", "volumes", "sticky"].every((k) => props("tenki_create_sandbox").includes(k)));
 		check("create_sandbox advertises secret_files + secret_policies + tailnet", ["secret_files", "secret_policies", "tailnet"].every((k) => props("tenki_create_sandbox").includes(k)));
-		check("list tools advertise search/states/sort_by/include_facets", ["tenki_list_workspace_sandboxes", "tenki_list_volumes", "tenki_list_templates", "tenki_list_preview_urls"].every((n) => ["search", "states", "sort_by", "include_facets"].every((k) => props(n).includes(k))));
+		check("list tools advertise search/states/sort_by/include_facets", ["tenki_list_sandboxes", "tenki_list_volumes", "tenki_list_templates", "tenki_list_preview_urls"].every((n) => ["search", "states", "sort_by", "include_facets"].every((k) => props(n).includes(k))));
 		check("egress policy tools advertised", ["tenki_create_egress_policy", "tenki_update_egress_policy", "tenki_get_egress_policy", "tenki_list_egress_policies", "tenki_delete_egress_policy"].every((n) => byName[n]));
 		check("update/delete egress policy REQUIRE expected_revision", ["tenki_update_egress_policy", "tenki_delete_egress_policy"].every((n) => (byName[n]?.inputSchema?.required ?? []).includes("expected_revision")));
 		check("create_sandbox advertises egress_policies + egress_intercept_https + egress_http_rules", ["egress_policies", "egress_intercept_https", "egress_http_rules"].every((k) => props("tenki_create_sandbox").includes(k)));

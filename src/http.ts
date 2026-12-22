@@ -1,16 +1,15 @@
 /**
- * HTTP/SSE transport for tenki-mcp (v2.0) — makes the server hostable, not just
- * local-stdio. Uses the MCP SDK's StreamableHTTPServerTransport with a stateful
- * per-session model: one server + transport per MCP session.
+ * Streamable HTTP transport. Stateless: every request carries its own
+ * credential and builds its own server, so a restart or a second replica never
+ * breaks a client. An `mcp-session-id` is still issued and accepted, but only
+ * to match a cancellation to the call it cancels.
  *
- * Enable with TENKI_MCP_TRANSPORT=http. Config:
- *   PORT                   — listen port (default 3000)
- *   TENKI_MCP_HTTP_HOST    — bind host (default 127.0.0.1, loopback-only)
- *   TENKI_MCP_HTTP_TOKEN   — required Bearer token for the /mcp endpoint
+ * Enable with LUXOR_MCP_TRANSPORT=http. Config: PORT, LUXOR_MCP_HTTP_HOST
+ * (default 127.0.0.1), LUXOR_MCP_HTTP_TOKEN (static bearer), LUXOR_MCP_ALLOWED_HOSTS,
+ * or the OAuth settings in oauth.ts.
  *
- * Security posture: loopback-only by default; DNS-rebinding protection on
- * (Host allowlist); static bearer auth or OAuth required for non-loopback
- * binds; and per-session/global DoS caps are applied.
+ * Per request, `?toolsets=core,git` picks tools and `?read_only=true` drops
+ * everything that changes state. Both can only narrow what the operator set.
  */
 import http from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -18,8 +17,9 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 
-import { TenkiClient } from "./client.js";
+import { ClientCache, TenkiClient } from "./client.js";
 import {
+	IdentityUnavailable,
 	OAuthResourceRoutes,
 	OAuthTokenVerifier,
 	type DelegatedAuthorization,
@@ -28,12 +28,15 @@ import {
 	loadOAuthConfig,
 	metadataUrlForHost,
 } from "./oauth.js";
-import { createServer } from "./server.js";
 import { readEnv } from "./env.js";
+import { ConfigError, type ExposureConfig, exposureFromEnv, narrow, parseFlag, parseToolsets } from "./exposure.js";
+import { createServer } from "./server.js";
 
 const MAX_BODY_BYTES = 1 << 20; // 1 MiB — reject larger POST bodies (memory-DoS guard)
-const MAX_SESSIONS = 256; // cap concurrent sessions (init-flood DoS guard)
-const SESSION_IDLE_MS = 30 * 60 * 1000; // reap sessions idle longer than this
+const MAX_IN_FLIGHT = 512; // bounds memory held by running requests
+const MAX_IN_FLIGHT_PER_USER = 32; // so one hosted user cannot take every slot
+const BODY_TIMEOUT_MS = 15_000; // a request holds its slot while its body arrives
+const MAX_CALLERS = 1_000; // callers whose looked-up sandbox endpoints are kept
 
 class BodyTooLarge extends Error {
 	constructor() {
@@ -65,6 +68,7 @@ function readJson(req: http.IncomingMessage): Promise<unknown> {
 			req.off("data", onData);
 			req.off("end", onEnd);
 			req.off("error", onError);
+			req.off("close", onClose);
 		};
 		const onData = (c: Buffer) => {
 			if (settled) return;
@@ -97,9 +101,12 @@ function readJson(req: http.IncomingMessage): Promise<unknown> {
 			reject(error);
 		};
 
+		const onClose = () => onError(new Error("connection closed"));
+
 		req.on("data", onData);
 		req.on("end", onEnd);
 		req.on("error", onError);
+		req.on("close", onClose);
 	});
 }
 
@@ -146,6 +153,82 @@ function oauthUnauthorized(res: http.ServerResponse, metadataUrl: string, scope:
 		.end(JSON.stringify({ error: "unauthorized" }));
 }
 
+function rpcError(res: http.ServerResponse, status: number, code: number, message: string, headers: http.OutgoingHttpHeaders = {}): void {
+	res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }));
+}
+
+/**
+ * Tool selection from the endpoint URL. An unrecognised value or a misspelt
+ * `read_only` is refused: ignoring it would silently leave the connection
+ * writable.
+ */
+export function exposureFromUrl(params: URLSearchParams, base: ExposureConfig): ExposureConfig {
+	let toolsets: ReturnType<typeof parseToolsets> | undefined;
+	let readOnly: boolean | undefined;
+	for (const [key, value] of params) {
+		const name = key.toLowerCase().replace(/[-_]/g, "");
+		if (name === "toolsets") toolsets = parseToolsets(value);
+		else if (name === "readonly") {
+			const flag = parseFlag(value || "true");
+			if (flag === undefined) throw new ConfigError(`${key}=${JSON.stringify(value.slice(0, 40))} is not true or false`);
+			readOnly = readOnly || flag;
+		} else if (/read|tool|write/.test(name)) {
+			throw new ConfigError(`unknown URL parameter ${JSON.stringify(key.slice(0, 40))}; use toolsets or read_only`);
+		}
+	}
+	const config = narrow(base, { toolsets, readOnly });
+	if (config.toolsets && !config.toolsets.length) throw new ConfigError("none of the requested toolsets is available on this server");
+	return config;
+}
+
+/** Calls in flight, so that a cancellation arriving on its own request reaches the right one. */
+class InFlight {
+	private readonly calls = new Map<string, () => void>();
+	private readonly perUser = new Map<string, number>();
+	total = 0;
+
+	/** Take n slots; false when the user, or the server, is at its limit. */
+	enter(user: string, n: number, limit: number): boolean {
+		const held = this.perUser.get(user) ?? 0;
+		if (this.total + n > MAX_IN_FLIGHT || held + n > limit) return false;
+		this.total += n;
+		this.perUser.set(user, held + n);
+		return true;
+	}
+	leave(user: string, n: number): void {
+		this.total -= n;
+		const held = (this.perUser.get(user) ?? n) - n;
+		if (held > 0) this.perUser.set(user, held);
+		else this.perUser.delete(user);
+	}
+
+	private static key = (caller: string, session: string, id: unknown) => JSON.stringify([caller, session, id]);
+	track(caller: string, session: string, ids: unknown[], cancel: () => void): () => void {
+		const keys = ids.map((id) => InFlight.key(caller, session, id));
+		for (const k of keys) this.calls.set(k, cancel);
+		return () => {
+			for (const k of keys) if (this.calls.get(k) === cancel) this.calls.delete(k);
+		};
+	}
+	cancel(caller: string, session: string, id: unknown): void {
+		this.calls.get(InFlight.key(caller, session, id))?.();
+	}
+}
+
+/** What was learnt for each hosted caller, least recently used dropped first. Holds no login credentials. */
+class CallerCaches {
+	private readonly caches = new Map<string, ClientCache>();
+	get(binding: string): ClientCache {
+		const cache = this.caches.get(binding) ?? new ClientCache();
+		this.caches.delete(binding);
+		this.caches.set(binding, cache);
+		if (this.caches.size > MAX_CALLERS) this.caches.delete(this.caches.keys().next().value!);
+		return cache;
+	}
+}
+
+type RpcMessage = { method?: unknown; id?: unknown; params?: { requestId?: unknown } };
+
 export function startHttp(client: TenkiClient | null, port: number): http.Server {
 	const host = readEnv("MCP_HTTP_HOST") || "127.0.0.1";
 	const httpToken = readEnv("MCP_HTTP_TOKEN") || "";
@@ -153,51 +236,43 @@ export function startHttp(client: TenkiClient | null, port: number): http.Server
 	const oauthConfig = loadOAuthConfig();
 	const oauthVerifier = oauthConfig ? new OAuthTokenVerifier(oauthConfig) : null;
 	const oauthRoutes = oauthConfig ? new OAuthResourceRoutes(oauthConfig) : null;
+	const baseExposure = exposureFromEnv(client !== null || oauthConfig !== null);
 
 	// Refuse to expose an unauthenticated capability to the network.
 	if (!isLoopback && !httpToken && !oauthConfig) {
 		console.error(
-			"tenki-mcp: refusing to bind HTTP to a non-loopback host without TENKI_MCP_HTTP_TOKEN " +
+			"tenki-mcp: refusing to bind HTTP to a non-loopback host without LUXOR_MCP_HTTP_TOKEN " +
 				"or OAuth configuration (the /mcp endpoint would be unauthenticated and can spend credits / run code).",
 		);
 		process.exit(1);
 	}
 
-	type SessionAuthorization = { binding: string; apiDelegationToken: string };
-	type SessionEntry = {
-		transport: StreamableHTTPServerTransport;
-		lastSeen: number;
-		authorization?: SessionAuthorization;
-	};
-	const sessions = new Map<string, SessionEntry>();
-	const sweep = setInterval(() => {
-		const now = Date.now();
-		for (const [id, s] of sessions) {
-			if (now - s.lastSeen > SESSION_IDLE_MS) {
-				try {
-					s.transport.close();
-				} catch {
-					/* ignore */
-				}
-				sessions.delete(id);
-			}
-		}
-	}, 60_000);
-	sweep.unref?.();
+	const inFlight = new InFlight();
+	const callerCaches = new CallerCaches();
+	let allowedHosts: string[] | undefined;
 
 	const httpServer = http.createServer(async (req, res) => {
 		try {
-			const url = new URL(req.url || "/", `http://${host}`);
+			const url = new URL(req.url || "/", "http://localhost");
 			if (oauthRoutes && (await oauthRoutes.handle(req, res, url))) return;
 			if (url.pathname !== "/mcp") {
 				res.writeHead(404, { "Content-Type": "text/plain" }).end("not found — MCP endpoint is /mcp");
 				return;
 			}
 
-			let delegated: DelegatedAuthorization | null | undefined;
+			let delegated: DelegatedAuthorization | null = null;
+			let accessToken = "";
 			if (oauthConfig && oauthVerifier) {
-				const token = bearerToken(req.headers["authorization"]);
-				delegated = token ? await oauthVerifier.verify(token) : null;
+				accessToken = bearerToken(req.headers["authorization"]) ?? "";
+				try {
+					delegated = accessToken ? await oauthVerifier.verify(accessToken) : null;
+				} catch (e) {
+					if (!(e instanceof IdentityUnavailable)) throw e;
+					// Not a 401: that would send a client with a valid login through a new one.
+					console.error(`luxor-mcp: ${e.message}`);
+					rpcError(res, 503, -32000, "Login could not be checked right now; try again shortly.", { "Retry-After": "2", "Cache-Control": "no-store" });
+					return;
+				}
 				if (!delegated) {
 					oauthUnauthorized(res, metadataUrlForHost(oauthConfig, req.headers.host), oauthConfig.scope);
 					return;
@@ -206,104 +281,83 @@ export function startHttp(client: TenkiClient | null, port: number): http.Server
 				res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
 				return;
 			}
-			const sid = req.headers["mcp-session-id"] as string | undefined;
-			const existingEntry = sid ? sessions.get(sid) : undefined;
-			if (
-				existingEntry?.authorization &&
-				delegated &&
-				existingEntry.authorization.binding !== authorizationBinding(delegated)
-			) {
-				oauthUnauthorized(res, metadataUrlForHost(oauthConfig!, req.headers.host), oauthConfig!.scope);
+
+			// There is no server-initiated stream to open and no session to end.
+			if (req.method === "DELETE") {
+				res.writeHead(200).end();
 				return;
 			}
-			if (existingEntry?.authorization && delegated) {
-				existingEntry.authorization.apiDelegationToken = delegated.apiDelegationToken;
-			}
-
-			if (req.method === "POST") {
-				let body: unknown;
-				try {
-					body = await readJson(req);
-				} catch (e) {
-					if (e instanceof BodyTooLarge) {
-						res
-							.writeHead(413, { "Content-Type": "application/json", Connection: "close" })
-							.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: e.message }, id: null }));
-						return;
-					}
-					res
-						.writeHead(400, { "Content-Type": "application/json" })
-						.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }));
-					return;
-				}
-
-				let entry = existingEntry;
-				if (!entry && isInitializeRequest(body)) {
-					if (sessions.size >= MAX_SESSIONS) {
-						res.writeHead(503, { "Content-Type": "text/plain" }).end("too many sessions");
-						return;
-					}
-					const sessionAuthorization = delegated
-						? {
-								binding: authorizationBinding(delegated),
-								apiDelegationToken: delegated.apiDelegationToken,
-							}
-						: undefined;
-					const transport = new StreamableHTTPServerTransport({
-						sessionIdGenerator: () => randomUUID(),
-						// DNS-rebinding defense: only accept these Host headers, so a rebound
-						// attacker-domain request from a browser is rejected.
-						enableDnsRebindingProtection: true,
-						allowedHosts: allowedHostsFor(httpServer, host, port, oauthConfig ? [oauthConfig.publicUrl, ...oauthConfig.resources] : []),
-						onsessioninitialized: (id) => {
-							sessions.set(id, {
-								transport,
-								lastSeen: Date.now(),
-								...(sessionAuthorization ? { authorization: sessionAuthorization } : {}),
-							});
-						},
-					});
-					transport.onclose = () => {
-						const id = transport.sessionId;
-						if (id) sessions.delete(id);
-					};
-					const sessionClient = delegated
-						? new TenkiClient("", readEnv("API_ENDPOINT", "API_URL") || undefined, {
-								workspaceId: delegated.workspaceId,
-								bearerTokenProvider: () => sessionAuthorization!.apiDelegationToken,
-							})
-						: client;
-					await createServer(sessionClient).connect(transport);
-					entry = {
-						transport,
-						lastSeen: Date.now(),
-						...(sessionAuthorization ? { authorization: sessionAuthorization } : {}),
-					};
-				}
-				if (!entry) {
-					res.writeHead(400, { "Content-Type": "application/json" }).end(
-						JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "No valid session; send an initialize request first." }, id: null }),
-					);
-					return;
-				}
-				entry.lastSeen = Date.now();
-				await entry.transport.handleRequest(req, res, body);
+			if (req.method !== "POST") {
+				res.writeHead(405, { "Content-Type": "text/plain", Allow: "POST, DELETE" }).end("method not allowed");
 				return;
 			}
 
-			// GET opens the SSE stream; DELETE ends a session.
-			if (req.method === "GET" || req.method === "DELETE") {
-				const entry = sid ? sessions.get(sid) : undefined;
-				if (!entry) {
-					res.writeHead(400, { "Content-Type": "text/plain" }).end("No session for the given mcp-session-id.");
-					return;
-				}
-				entry.lastSeen = Date.now();
-				await entry.transport.handleRequest(req, res);
+			let exposure: ExposureConfig;
+			try {
+				exposure = exposureFromUrl(url.searchParams, baseExposure);
+			} catch (e) {
+				if (!(e instanceof ConfigError)) throw e;
+				rpcError(res, 400, -32602, e.message);
 				return;
 			}
 
-			res.writeHead(405, { "Content-Type": "text/plain" }).end("method not allowed");
+			const binding = delegated ? authorizationBinding(delegated) : "";
+			// Counted by user: one user may hold logins from many clients.
+			const user = delegated?.subject ?? "";
+			const limit = delegated ? MAX_IN_FLIGHT_PER_USER : MAX_IN_FLIGHT;
+			const busy = () => {
+				req.resume();
+				rpcError(res, 429, -32000, "Too many requests at once; wait for earlier ones to finish.", { "Retry-After": "1" });
+			};
+			// The client can be gone by now, and then no later event would give its slot back.
+			if (req.destroyed || res.destroyed) return;
+			if (!inFlight.enter(user, 1, limit)) return busy();
+			let slots = 1;
+			const running = new Set<Promise<unknown>>();
+			// A call can outlive its connection, so its slot is free only once both are done.
+			res.once("close", () => void Promise.allSettled(running).then(() => inFlight.leave(user, slots)));
+
+			let body: unknown;
+			const tooSlow = setTimeout(() => req.destroy(), BODY_TIMEOUT_MS);
+			try {
+				body = await readJson(req).finally(() => clearTimeout(tooSlow));
+			} catch (e) {
+				if (e instanceof BodyTooLarge) rpcError(res, 413, -32001, e.message, { Connection: "close" });
+				else rpcError(res, 400, -32700, "Parse error");
+				return;
+			}
+
+			const messages = (Array.isArray(body) ? body : [body]) as (RpcMessage | null | undefined)[];
+			const ids = messages.filter((m) => m?.id !== undefined && m.method !== undefined).map((m) => m!.id);
+			if (ids.length > 1) {
+				if (!inFlight.enter(user, ids.length - 1, limit)) return busy();
+				slots = ids.length;
+			}
+			const session = String(req.headers["mcp-session-id"] ?? "");
+			for (const m of messages) {
+				if (m?.method === "notifications/cancelled" && session) inFlight.cancel(binding, session, m.params?.requestId);
+			}
+			if (messages.some((m) => isInitializeRequest(m))) res.setHeader("mcp-session-id", randomUUID());
+
+			const requestClient = delegated
+				? new TenkiClient("", readEnv("API_ENDPOINT", "API_URL") || undefined, {
+						workspaceId: delegated.workspaceId,
+						bearerTokenProvider: oauthVerifier!.delegationFor(accessToken, delegated),
+						cache: callerCaches.get(binding),
+					})
+				: client;
+			const server = createServer(requestClient, { exposure, running, ...(binding ? { caller: binding.slice(0, 12) } : {}) });
+			// DNS-rebinding defence: a browser tricked into calling us sends its own page's host.
+			allowedHosts ??= allowedHostsFor(httpServer, host, port, oauthConfig ? [oauthConfig.publicUrl, ...oauthConfig.resources] : []);
+			const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableDnsRebindingProtection: true, allowedHosts });
+			const untrack = session ? inFlight.track(binding, session, ids, () => void server.close()) : () => {};
+			// Also runs when the client hangs up: closing aborts the call, since its result could no longer be delivered.
+			res.once("close", () => {
+				untrack();
+				void server.close();
+			});
+			await server.connect(transport);
+			await transport.handleRequest(req, res, body);
 		} catch (e) {
 			// Never echo internals to the client; log server-side only.
 			if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
@@ -312,7 +366,6 @@ export function startHttp(client: TenkiClient | null, port: number): http.Server
 		}
 	});
 
-	httpServer.on("close", () => clearInterval(sweep));
 	httpServer.listen(port, host, () => {
 		console.error(
 			`tenki-mcp running on http://${host}:${port}/mcp (Streamable HTTP)` +

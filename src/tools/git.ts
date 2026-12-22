@@ -1,9 +1,10 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import type { TenkiClient } from "../client.js";
-import { withToolNames } from "../toolNames.js";
-import { capText, ok, sessionIdSchema } from "./common.js";
+import { ok } from "../result.js";
+import { capText } from "../text.js";
+import { defineTool } from "../tool.js";
+import { sessionIdSchema } from "./common.js";
 
 /**
  * Git inside a sandbox, one tool per operation. The API exposes a single
@@ -13,8 +14,7 @@ import { capText, ok, sessionIdSchema } from "./common.js";
  * classification (diff/log are reads, clone/checkout change the filesystem).
  * For any other git command (status, add, commit, push, ...) use tenki_exec.
  *
- * Arg keys are the ones the engine reads (tenki-app
- * backend/internal/domain/sandbox/service/git_operation.go, buildGitOperationArgs):
+ * Arg keys are the ones the engine reads :
  * checkout/diff/log run `git -C <directory>` when `directory` is set — without
  * it they run in /home/tenki, which is not a repository unless one was cloned
  * there. Values are argv to the engine's command, never a shell string.
@@ -28,7 +28,7 @@ import { capText, ok, sessionIdSchema } from "./common.js";
  */
 
 // Inline output budget, matching tenki_exec and tenki_read_file.
-const MAX_OUTPUT_BYTES = 65_536;
+const MAX_OUTPUT_BYTES = 32_768;
 
 // The engine re-trims each value with Go's strings.TrimSpace, which also strips
 // U+0085 (NEL) — JavaScript's trim() and \s do not — so "\u0085--output=x"
@@ -40,15 +40,13 @@ const NO_OPTION_MSG = "must not start with '-' (git would read it as an option)"
 const gitArg = (description: string) => z.string().trim().min(1).refine(noOption, NO_OPTION_MSG).describe(description);
 
 const directorySchema = gitArg(
-	"Repository directory in the sandbox, e.g. /home/tenki/myrepo (relative paths resolve from /home/tenki). Omit only if the repository is /home/tenki itself.",
+	"Repository directory; default is the home directory itself.",
 ).optional();
 
-/** How to get less output, per operation (only diff/log take narrowing args). */
 const NARROW: Record<string, string> = {
-	diff: withToolNames("Narrow it with path or range/base/head, or run git through tenki_exec and page its output."),
-	log: withToolNames("Narrow it with max_count, path or range, or run git through tenki_exec and page its output."),
+	diff: "Narrow it with path or range/base/head.",
+	log: "Narrow it with max_count, path or range.",
 };
-const NARROW_DEFAULT = withToolNames("Run git through tenki_exec to page the full output.");
 
 async function gitOperation(client: TenkiClient, sessionId: string, operation: string, args: Record<string, string | number | boolean | undefined>) {
 	const stringArgs = Object.fromEntries(
@@ -65,66 +63,75 @@ async function gitOperation(client: TenkiClient, sessionId: string, operation: s
 		output: capped.text,
 		truncated: true,
 		totalBytes: capped.totalBytes,
-		note: `Output truncated to ${MAX_OUTPUT_BYTES} bytes. ${NARROW[operation] ?? NARROW_DEFAULT}`,
+		note: `Output truncated to ${MAX_OUTPUT_BYTES} bytes. ${NARROW[operation] ?? "Run git through tenki_exec to page the full output."}`,
 	});
 }
 
-export function registerGit(server: McpServer, client: TenkiClient): void {
-	server.tool(
-		"tenki_git_clone",
-		"Clone a git repository into a sandbox and return git's output. The target directory must not already exist or must be empty. For other git commands (status, add, commit, push, ...) use tenki_exec with `git ...`.",
-		{
-			session_id: sessionIdSchema,
-			repo: gitArg("Repository URL to clone, e.g. https://github.com/octocat/Hello-World."),
-			branch: gitArg("Branch or tag to check out after cloning (git clone --branch).").optional(),
-			depth: z.number().int().positive().optional().describe("Create a shallow clone with this many commits (git clone --depth)."),
-			directory: gitArg("Directory to clone into, e.g. /home/tenki/myrepo. Defaults to the repository name under /home/tenki.").optional(),
-		},
-		async ({ session_id, repo, branch, depth, directory }) => gitOperation(client, session_id, "clone", { repo, branch, depth, directory }),
-	);
+const pathArg = z.string().trim().min(1).optional().describe("Limit to this path, relative to the repository root.");
 
-	server.tool(
-		"tenki_git_checkout",
-		"Check out a branch, tag or commit in a repository inside a sandbox (git checkout), optionally creating a new branch. Changes the files in the working tree.",
-		{
+export const gitTools = [
+	defineTool({
+		name: "tenki_git_clone",
+		title: "Clone Git Repository",
+		toolset: "git",
+		// git refuses a non-empty target directory.
+		kind: "additive",
+		description: "Clone a git repository into a new or empty directory of a sandbox.",
+		input: {
 			session_id: sessionIdSchema,
-			ref: gitArg("Branch, tag or commit to check out, or the name of the branch to create when create is true."),
-			create: z.boolean().optional().describe("Create ref as a new branch from the current HEAD (git checkout -b). Default false."),
+			repo: gitArg("Repository URL."),
+			branch: gitArg("Branch or tag to check out.").optional(),
+			depth: z.number().int().positive().optional().describe("Commits of history to fetch."),
+			directory: gitArg("Target directory; default is the repository name under home.").optional(),
+		},
+		run: ({ session_id, ...args }, { client }) => gitOperation(client, session_id, "clone", args),
+	}),
+	defineTool({
+		name: "tenki_git_checkout",
+		title: "Check Out Git Ref",
+		toolset: "git",
+		kind: "destructive",
+		description: "Check out a branch, tag or commit in a sandbox repository, or create a branch.",
+		input: {
+			session_id: sessionIdSchema,
+			ref: gitArg("Branch, tag or commit."),
+			create: z.boolean().optional().describe("Create ref as a new branch from HEAD."),
 			directory: directorySchema,
 		},
-		async ({ session_id, ref, create, directory }) =>
-			gitOperation(client, session_id, "checkout", { ref, create: create ? "true" : undefined, directory }),
-	);
-
-	server.tool(
-		"tenki_git_diff",
-		`Show a diff for a repository inside a sandbox (git diff): unstaged working-tree changes by default, or between refs. Read-only. Output over ${MAX_OUTPUT_BYTES} bytes is truncated.`,
-		{
+		run: ({ session_id, ref, create, directory }, { client }) => gitOperation(client, session_id, "checkout", { ref, create: create ? "true" : undefined, directory }),
+	}),
+	defineTool({
+		name: "tenki_git_diff",
+		title: "Show Git Diff",
+		toolset: "git",
+		kind: "read",
+		description: "Show a sandbox repository's unstaged changes, or the difference between two refs.",
+		input: {
 			session_id: sessionIdSchema,
-			range: gitArg("Revision range, e.g. main..feature or HEAD~3. Cannot be combined with base/head.").optional(),
-			base: gitArg("Base ref to diff from (with head: git diff base..head; alone: git diff base).").optional(),
-			head: gitArg("Head ref to diff to (with base: git diff base..head; alone: git diff head).").optional(),
-			path: z.string().trim().min(1).optional().describe("Limit the diff to this file or directory, relative to the repository root."),
+			range: gitArg("Revision range, e.g. main..feature. Not with base or head.").optional(),
+			base: gitArg("Ref to diff from.").optional(),
+			head: gitArg("Ref to diff to.").optional(),
+			path: pathArg,
 			directory: directorySchema,
 		},
-		async ({ session_id, range, base, head, path, directory }) => {
-			if (range !== undefined && (base !== undefined || head !== undefined)) {
-				throw new Error("tenki_git_diff: pass either range or base/head, not both.");
-			}
-			return gitOperation(client, session_id, "diff", { range, base, head, path, directory });
+		async run({ session_id, ...args }, { client }) {
+			if (args.range !== undefined && (args.base !== undefined || args.head !== undefined)) throw new Error("tenki_git_diff: pass either range or base/head, not both.");
+			return gitOperation(client, session_id, "diff", args);
 		},
-	);
-
-	server.tool(
-		"tenki_git_log",
-		`Show commit history for a repository inside a sandbox (git log). Read-only. Output over ${MAX_OUTPUT_BYTES} bytes is truncated.`,
-		{
+	}),
+	defineTool({
+		name: "tenki_git_log",
+		title: "Show Git Log",
+		toolset: "git",
+		kind: "read",
+		description: "Show a sandbox repository's commit history.",
+		input: {
 			session_id: sessionIdSchema,
-			max_count: z.number().int().positive().max(1000).optional().describe("Maximum number of commits to show (git log --max-count). Set this to keep output small."),
+			max_count: z.number().int().positive().max(1000).optional().describe("Most commits to show."),
 			range: gitArg("Revision range, e.g. main..feature.").optional(),
-			path: z.string().trim().min(1).optional().describe("Only commits touching this file or directory, relative to the repository root."),
+			path: pathArg,
 			directory: directorySchema,
 		},
-		async ({ session_id, max_count, range, path, directory }) => gitOperation(client, session_id, "log", { max_count, range, path, directory }),
-	);
-}
+		run: ({ session_id, ...args }, { client }) => gitOperation(client, session_id, "log", args),
+	}),
+];

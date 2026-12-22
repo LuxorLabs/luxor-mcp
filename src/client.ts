@@ -1,19 +1,16 @@
 /**
- * TenkiClient — a dependency-free client for the Tenki Cloud API.
+ * TenkiClient — a client for the Luxor Agent Cloud API.
  *
- * Tenki's API is ConnectRPC (JSON over HTTP/1.1), not REST. Every control-plane
- * call is `POST {baseUrl}/tenki.sandbox.v1.SandboxService/{Method}` with a
- * lowerCamelCase JSON body and a JSON response. Per-session file I/O runs on a
- * separate data-plane endpoint returned at session-create time, authenticated
- * with a short-lived session certificate.
- *
- * The wire details here (headers, the control/data-plane split, and capturing
- * command stdout/stderr via an `sh -c` redirect + data-plane ReadFile) are
- * ported from the live-verified n8n community node
- * (github.com/opencolin/n8n-nodes-tenki).
+ * The API is ConnectRPC (JSON over HTTP/1.1). Control-plane calls are
+ * `POST {baseUrl}/tenki.sandbox.v1.SandboxService/{Method}`. File I/O goes to a
+ * per-sandbox data-plane endpoint, authenticated with a short-lived session
+ * certificate that the control plane mints.
  */
 
+import { type ExecOptions, type ExecResult, headAndTail, parseCapture, planCapture, renderStream } from "./capture.js";
 import { isApiKey } from "./env.js";
+
+export type { ExecResult } from "./capture.js";
 
 const CONTROL_SERVICE = "tenki.sandbox.v1.SandboxService";
 const DATA_SERVICE = "tenki.sandbox.v1.SandboxSessionDataPlaneService";
@@ -49,6 +46,12 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 630_000; // runCode's 600s hard cap + margin
 const EXEC_TIMEOUT_MARGIN_MS = 30_000; // headroom over a command's own timeout
 const CREATE_WAIT_READY_TIMEOUT_MS = 90_000; // server holds wait_ready up to 60s + margin
+/** Our in-guest `timeout` should fire before the API's deadline, which loses partial output. */
+const API_TIMEOUT_GRACE_SECONDS = 5;
+const OWNER_TTL_MS = 300_000;
+/** Largest stream pulled whole when a command was killed before it could pack its own output. */
+const MAX_FALLBACK_READ_BYTES = 8 * 1024 * 1024;
+const MAX_CAPTURE_HEADER_BYTES = 4_096;
 
 /**
  * Methods whose RPC does not return until a long storage/VM operation finishes,
@@ -78,6 +81,33 @@ const CREATE_WAIT_READY_TIMEOUT_MS = 90_000; // server holds wait_ready up to 60
  */
 const SLOW_METHOD = /^(CreateSnapshot|PauseSession|ForkSession|ResumeSession)$/;
 
+/** The API answered with an error. */
+export class ApiError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+		readonly code: string,
+		readonly details: unknown[] = [],
+	) {
+		super(message);
+		this.name = "ApiError";
+	}
+}
+
+class ResponseTooLarge extends Error {}
+
+/** For a body whose size a sandbox controls: stop at the size it should have. */
+async function textUpTo(res: Response, max: number, what: string): Promise<string> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for await (const chunk of res.body ?? []) {
+		size += chunk.length;
+		if (size > max) throw new ResponseTooLarge(`${what} returned more than the expected ${max} bytes.`);
+		chunks.push(chunk);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+
 /**
  * True when the call ended on THIS side — the client's deadline or an MCP-side
  * cancel — so the server never answered and the operation may still complete.
@@ -97,44 +127,26 @@ const DEFAULT_CRED_TTL_MS = 300_000;
 const CRED_EXPIRY_SKEW_MS = 30_000;
 const MIN_CRED_TTL_MS = 5_000; // floor for the skewed expiry of a short-lived credential
 
-/** Home directory of the sandbox's `tenki` user; run-code scripts and capture files live here. */
-const SANDBOX_HOME = "/home/tenki";
-
-// Inline-output budget per stream (stdout / stderr), in bytes. Outputs at or
-// under the cap return whole; larger ones return a head+tail preview and the
-// full capture file is KEPT in the sandbox so the caller can page through it.
-// The cap exists for the consumer (an LLM context) and for this process: the
-// data plane's ReadFile has no range support, so the only alternative to a
-// server-side preview would be pulling the entire body over the wire.
-const DEFAULT_MAX_OUTPUT_BYTES = 65_536;
-const MIN_OUTPUT_BYTES = 1_024;
-// Head-heavy split: the start of a log names the command/failure context; the
-// tail carries the final error. 3:1 mirrors how people read build output.
-const TRUNCATE_HEAD_FRACTION = 0.75;
-
 export type Language = "shell" | "python" | "javascript";
-
-export interface ExecResult {
-	command: string;
-	args: string[];
-	stdout: string;
-	stderr: string;
-	exitCode: number;
-	ok: boolean;
-	captureError?: string;
-	stdoutTruncated?: boolean;
-	stderrTruncated?: boolean;
-	/** Sandbox path holding the FULL stdout, present only when stdout was truncated. */
-	stdoutPath?: string;
-	/** Sandbox path holding the FULL stderr, present only when stderr was truncated. */
-	stderrPath?: string;
-}
 
 interface CachedCredential {
 	endpoint: string;
 	token: string;
 	/** Epoch ms after which the entry is considered stale (always finite). */
 	expiresAt: number;
+}
+
+interface Owner {
+	ownerType?: string;
+	ownerId?: string;
+	workspaceId?: string;
+}
+
+/** What a client has learnt and may reuse. Shared only between clients acting for the same user, workspace and app. */
+export class ClientCache {
+	readonly credentials = new Map<string, CachedCredential>();
+	readonly inflight = new Map<string, Promise<CachedCredential>>();
+	owner?: { value: Promise<Owner>; expiresAt: number };
 }
 
 export interface TenkiClientOptions {
@@ -149,7 +161,8 @@ export interface TenkiClientOptions {
 	/** Workspace selected by an upstream delegated authorization grant. */
 	workspaceId?: string;
 	/** Supplies a short-lived Bearer credential for hosted delegated calls. */
-	bearerTokenProvider?: () => string;
+	bearerTokenProvider?: () => string | Promise<string>;
+	cache?: ClientCache;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -163,44 +176,42 @@ function safeJson(text: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** POSIX single-quote a string for safe use inside `sh -c`. */
-function shellQuote(value: string): string {
-	return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
 /**
- * Tenki's auth header is chosen by token prefix (verbatim from the SDK's auth.ts):
+ * The auth header is chosen by token prefix (verbatim from the SDK's auth.ts):
  * `lx_`/`tk_` → Bearer, `ory_st_` → X-Session-Token, otherwise a `tenki_session` cookie.
  */
 function authHeaders(token: string): Record<string, string> {
 	const t = token.trim();
+	// fetch would refuse it too, but with a message that quotes the credential.
+	if (/[^\x21-\x7e]/.test(t)) throw new Error("The credential contains a space, line break or non-ASCII character. Set it again and restart the server.");
 	if (isApiKey(t)) return { Authorization: `Bearer ${t}` };
 	if (t.startsWith("ory_st_")) return { "X-Session-Token": t };
 	return { Cookie: `tenki_session=${t}` };
 }
 
-function interpreterFor(language: Language): { file: string; command: string; args: string[] } {
-	switch (language) {
-		case "python":
-			return { file: `${SANDBOX_HOME}/main.py`, command: "python3", args: [`${SANDBOX_HOME}/main.py`] };
-		case "javascript":
-			return { file: `${SANDBOX_HOME}/main.js`, command: "node", args: [`${SANDBOX_HOME}/main.js`] };
-		case "shell":
-		default:
-			return { file: `${SANDBOX_HOME}/main.sh`, command: "sh", args: [`${SANDBOX_HOME}/main.sh`] };
-	}
+const INTERPRETERS: Record<Language, { file: string; command: string }> = {
+	shell: { file: "main.sh", command: "sh" },
+	python: { file: "main.py", command: "python3" },
+	javascript: { file: "main.js", command: "node" },
+};
+
+/** Cleanup no caller waited for. Shared, because a hosted server makes a client per request. */
+const pending = new Set<Promise<unknown>>();
+
+/** Wait for that cleanup, including any started meanwhile. */
+export async function settle(): Promise<void> {
+	while (pending.size) await Promise.allSettled(pending);
 }
 
 export class TenkiClient {
 	private readonly baseUrl: string;
-	private readonly credCache = new Map<string, CachedCredential>();
-	private readonly credInflight = new Map<string, Promise<CachedCredential>>();
+	private readonly cache: ClientCache;
 	private readonly timeoutMs: number;
 	private readonly execTimeoutMs: number;
 	private readonly slowTimeoutMs: number;
 	private readonly credTtlMs: number;
 	private readonly workspaceId?: string;
-	private readonly bearerTokenProvider?: () => string;
+	private readonly bearerTokenProvider?: () => string | Promise<string>;
 
 	constructor(private readonly token: string, baseUrl: string = DEFAULT_BASE_URL, opts: TenkiClientOptions = {}) {
 		this.baseUrl = baseUrl.replace(/\/+$/, "");
@@ -210,10 +221,16 @@ export class TenkiClient {
 		this.credTtlMs = opts.credTtlMs ?? DEFAULT_CRED_TTL_MS;
 		this.workspaceId = opts.workspaceId?.trim() || undefined;
 		this.bearerTokenProvider = opts.bearerTokenProvider;
+		this.cache = opts.cache ?? new ClientCache();
 	}
 
-	private controlAuthHeaders(): Record<string, string> {
-		if (this.bearerTokenProvider) return { Authorization: `Bearer ${this.bearerTokenProvider()}` };
+	private background(work: Promise<unknown>): void {
+		const tracked = work.catch(() => {}).finally(() => pending.delete(tracked));
+		pending.add(tracked);
+	}
+
+	private async controlAuthHeaders(): Promise<Record<string, string>> {
+		if (this.bearerTokenProvider) return { Authorization: `Bearer ${await this.bearerTokenProvider()}` };
 		return authHeaders(this.token);
 	}
 
@@ -225,6 +242,8 @@ export class TenkiClient {
 		// With `async: true` these RPCs return once the work is accepted, so the
 		// long storage budget would only delay a genuinely hung call.
 		if (SLOW_METHOD.test(method)) return body.async === true ? this.timeoutMs : this.slowTimeoutMs;
+		// The first create from a container image also pulls and converts it, which takes minutes.
+		if (method === "CreateSession" && body.containerImage) return this.slowTimeoutMs;
 		// CreateSession{waitReady} is held server-side for up to 60s (createWaitReadyMaxWait);
 		// a 30s client budget would abort a slow boot and orphan the (billing) sandbox.
 		if (method === "CreateSession" && body.waitReady === true) return Math.max(this.timeoutMs, CREATE_WAIT_READY_TIMEOUT_MS);
@@ -242,23 +261,24 @@ export class TenkiClient {
 	private async fetchTextWithTimeout(
 		url: string,
 		init: RequestInit,
-		timeoutMs: number,
+		deadline: number,
+		budgetMs: number,
 		what: string,
 		cancel?: AbortSignal,
+		maxBodyBytes?: number,
 	): Promise<{ ok: boolean; status: number; headers: Headers; text: string }> {
-		const budget = Math.max(1, Math.floor(timeoutMs));
-		const timeout = AbortSignal.timeout(budget);
+		const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
 		try {
 			const res = await fetch(url, { ...init, signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout });
-			const text = await res.text();
+			const text = maxBodyBytes === undefined ? await res.text() : await textUpTo(res, maxBodyBytes, what);
 			return { ok: res.ok, status: res.status, headers: res.headers, text };
 		} catch (e) {
 			const name = (e as Error)?.name;
 			if (cancel?.aborted && !timeout.aborted) {
-				throw Object.assign(new Error(`Tenki ${what} was cancelled by the MCP client before it returned.`), { clientAbort: "cancelled" });
+				throw Object.assign(new Error(`${what} was cancelled by the MCP client before it returned.`), { clientAbort: "cancelled" });
 			}
 			if (name === "TimeoutError" || name === "AbortError") {
-				throw Object.assign(new Error(`Tenki ${what} timed out after ${budget}ms with no response.`), { clientAbort: "timeout" });
+				throw Object.assign(new Error(`${what} timed out after ${budgetMs}ms with no response.`), { clientAbort: "timeout" });
 			}
 			throw e;
 		}
@@ -310,18 +330,22 @@ export class TenkiClient {
 		cancel?: AbortSignal,
 	): Promise<Record<string, any>> {
 		const url = `${this.baseUrl}/${service}/${method}`;
-		const deadline = Date.now() + this.timeoutFor(method, body ?? {});
+		const budget = this.timeoutFor(method, body ?? {});
+		const deadline = Date.now() + budget;
 		for (let attempt = 0; ; attempt++) {
 			let res: { ok: boolean; status: number; headers: Headers; text: string };
+			// Asked for per attempt: a hosted caller's credential lives for about a minute.
+			const auth = await this.controlAuthHeaders();
 			try {
 				res = await this.fetchTextWithTimeout(
 					url,
 					{
 						method: "POST",
-						headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1", ...this.controlAuthHeaders() },
+						headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1", ...auth },
 						body: JSON.stringify(body ?? {}),
 					},
-					deadline - Date.now(),
+					deadline,
+					budget,
 					method,
 					cancel,
 				);
@@ -351,7 +375,7 @@ export class TenkiClient {
 			}
 			const msg = (parsed?.message as string) || res.text || `HTTP ${res.status}`;
 			// Connect error details (type, value, optional protojson `debug`) carry partial results, e.g. a failed fork's snapshot.
-			throw Object.assign(new Error(`Tenki ${method} failed (${res.status}${code ? ` ${code}` : ""}): ${msg}`), { code, details });
+			throw new ApiError(`${method} failed (${res.status}${code ? ` ${code}` : ""}): ${msg}`, res.status, code, details);
 		}
 	}
 
@@ -364,18 +388,26 @@ export class TenkiClient {
 	 * control-plane round trip for its own certificate.
 	 */
 	private async credentialFor(sessionId: string): Promise<CachedCredential> {
-		const cached = this.credCache.get(sessionId);
+		const cached = this.cache.credentials.get(sessionId);
 		if (cached && cached.expiresAt > Date.now()) return cached;
 
-		const inflight = this.credInflight.get(sessionId);
+		const inflight = this.cache.inflight.get(sessionId);
 		if (inflight) return inflight;
-		const mint = this.mintCredential(sessionId).finally(() => this.credInflight.delete(sessionId));
-		this.credInflight.set(sessionId, mint);
+		const mint = this.mintCredential(sessionId).finally(() => this.cache.inflight.delete(sessionId));
+		this.cache.inflight.set(sessionId, mint);
 		return mint;
 	}
 
 	private async mintCredential(sessionId: string): Promise<CachedCredential> {
-		const resp = await this.control("CreateSessionCredential", { sessionId });
+		return this.storeCredential(sessionId, await this.control("CreateSessionCredential", { sessionId }));
+	}
+
+	/** Forget a sandbox's endpoint and certificate, e.g. because it may come back on another host. */
+	forgetCredential(sessionId: string): void {
+		this.cache.credentials.delete(sessionId);
+	}
+
+	private storeCredential(sessionId: string, resp: Record<string, any>): CachedCredential {
 		const cred = (resp.credential as Record<string, any>) ?? resp;
 		const token = (cred.credential ?? cred.token) as string;
 		const endpoint = (resp.dataPlaneEndpoint ?? resp.data_plane_endpoint ?? resp.routeStatus?.endpoint) as
@@ -396,7 +428,8 @@ export class TenkiClient {
 			}
 		}
 		const entry: CachedCredential = { endpoint: endpoint ?? "", token, expiresAt };
-		this.credCache.set(sessionId, entry);
+		for (const [id, c] of this.cache.credentials) if (c.expiresAt <= Date.now()) this.cache.credentials.delete(id);
+		this.cache.credentials.set(sessionId, entry);
 		return entry;
 	}
 
@@ -412,9 +445,9 @@ export class TenkiClient {
 	 * failure — a denied path is a normal user error a fresh cert can never
 	 * fix, so re-minting would waste a control-plane round trip per denied call.
 	 */
-	async data(sessionId: string, method: string, request: Record<string, unknown> = {}): Promise<Record<string, any>> {
+	async data(sessionId: string, method: string, request: Record<string, unknown> = {}, signal?: AbortSignal, maxBodyBytes?: number): Promise<Record<string, any>> {
 		const deadline = Date.now() + this.timeoutMs;
-		let remintedAuth = false;
+		let reminted = false;
 		for (let attempt = 0; ; ) {
 			const cred = await this.credentialFor(sessionId);
 			if (!cred.endpoint) {
@@ -434,11 +467,14 @@ export class TenkiClient {
 						},
 						body: JSON.stringify({ request: { sessionId, ...request } }),
 					},
-					deadline - Date.now(),
-					`data ${method}`,
+					deadline,
+					this.timeoutMs,
+					method,
+					signal,
+					maxBodyBytes,
 				);
 			} catch (e) {
-				if (attempt < MAX_RETRIES && DATA_RETRYABLE_METHOD.test(method)) {
+				if (attempt < MAX_RETRIES && !signal?.aborted && !(e instanceof ResponseTooLarge) && DATA_RETRYABLE_METHOD.test(method)) {
 					const wait = this.backoffMs(attempt++, null);
 					if (Date.now() + wait < deadline) {
 						await sleep(wait);
@@ -453,14 +489,18 @@ export class TenkiClient {
 			}
 			const parsed = safeJson(res.text);
 			const code = typeof parsed?.code === "string" ? parsed.code.toLowerCase() : "";
-			if ((res.status === 401 || code === "unauthenticated") && !remintedAuth) {
-				remintedAuth = true;
-				this.credCache.delete(sessionId);
+			// A sandbox that was resumed elsewhere leaves the cached endpoint pointing at a host that does not know it.
+			const stale = res.status === 401 || code === "unauthenticated" || (code === "not_found" && /session/i.test(String(parsed?.message ?? "")));
+			if (stale && !reminted) {
+				reminted = true;
+				this.cache.credentials.delete(sessionId);
 				continue; // re-mint doesn't consume a retry attempt
 			}
 			const transient = code === "unavailable" || res.status === 502 || res.status === 503 || res.status === 504;
+			// Shares its code with rate limits, but the same read can never succeed.
+			const tooLarge = /too large/i.test(String(parsed?.message ?? ""));
 			const retryable =
-				res.status === 429 || RATE_LIMIT_CODES.has(code) || (transient && DATA_RETRYABLE_METHOD.test(method));
+				(!tooLarge && (res.status === 429 || RATE_LIMIT_CODES.has(code))) || (transient && DATA_RETRYABLE_METHOD.test(method));
 			if (attempt < MAX_RETRIES && retryable) {
 				const wait = this.backoffMs(attempt++, res.headers.get("retry-after"));
 				if (Date.now() + wait < deadline) {
@@ -468,7 +508,7 @@ export class TenkiClient {
 					continue;
 				}
 			}
-			throw new Error(`Tenki data ${method} failed (${res.status}): ${(parsed?.message as string) || res.text}`);
+			throw new ApiError(`${method} failed (${res.status}${code ? ` ${code}` : ""}): ${(parsed?.message as string) || res.text}`, res.status, code);
 		}
 	}
 
@@ -484,7 +524,19 @@ export class TenkiClient {
 	 * for workspace-scoped keys), which the validator rejects — so for those we
 	 * send the same placeholder the first-party SDKs hardcode ("SERVICE"/"self").
 	 */
-	async resolveOwner(): Promise<{ ownerType?: string; ownerId?: string; workspaceId?: string }> {
+	async resolveOwner(): Promise<Owner> {
+		const cached = this.cache.owner;
+		if (cached && cached.expiresAt > Date.now()) return cached.value;
+		const value = this.fetchOwner();
+		const entry = { value, expiresAt: Date.now() + OWNER_TTL_MS };
+		this.cache.owner = entry;
+		value.catch(() => {
+			if (this.cache.owner === entry) this.cache.owner = undefined;
+		});
+		return value;
+	}
+
+	private async fetchOwner(): Promise<Owner> {
 		const resp = await this.control("WhoAmI", {});
 		const workspaces: any[] = Array.isArray(resp.workspaces) ? resp.workspaces : [];
 		const ws = this.workspaceId
@@ -506,31 +558,57 @@ export class TenkiClient {
 		};
 	}
 
+	/**
+	 * CreateSession. The response already carries the data-plane credential, so
+	 * the first file or exec call skips a mint. `waitReady` is bounded by the
+	 * server, so the session can still be booting; see {@link untilRunning}.
+	 */
+	async createSession(body: Record<string, unknown>, signal?: AbortSignal): Promise<{ session: Record<string, any>; warnings: unknown[] }> {
+		const name = typeof body.name === "string" ? ` named ${JSON.stringify(body.name)}` : "";
+		let resp: Record<string, any>;
+		try {
+			resp = await this.control("CreateSession", body, undefined, signal);
+		} catch (e) {
+			if (e instanceof Error && isClientAbort(e)) e.message += ` The sandbox${name} may still start and bill: list sandboxes and terminate it if it is there.`;
+			throw e;
+		}
+		const session = (resp.session as Record<string, any>) ?? resp;
+		const id = (session.id ?? resp.sessionId) as string | undefined;
+		if (!id) throw new Error("CreateSession returned no sandbox id.");
+		if (resp.credential && (resp.dataPlaneEndpoint ?? resp.data_plane_endpoint)) this.storeCredential(id, resp);
+		return { session: { ...session, id }, warnings: Array.isArray(resp.warnings) ? resp.warnings : [] };
+	}
+
+	async untilRunning(session: Record<string, any>, signal?: AbortSignal): Promise<Record<string, any>> {
+		return String(session.state ?? "").includes("RUNNING") ? session : this.waitForState(session.id as string, "RUNNING", { signal });
+	}
+
 	/** Poll GetSession until it reaches (or passes into) the target state. */
 	async waitForState(
 		sessionId: string,
 		target = "RUNNING",
-		{ timeoutMs = 180000, intervalMs = 1000 }: { timeoutMs?: number; intervalMs?: number } = {},
+		{ timeoutMs = 180_000, intervalMs = 1000, signal }: { timeoutMs?: number; intervalMs?: number; signal?: AbortSignal } = {},
 	): Promise<Record<string, any>> {
 		const deadline = Date.now() + timeoutMs;
-		for (;;) {
-			const resp = await this.control("GetSession", { sessionId });
+		for (let wait = Math.min(250, intervalMs); ; wait = Math.min(wait * 1.5, intervalMs)) {
+			const resp = await this.control("GetSession", { sessionId }, undefined, signal);
 			const session = (resp.session as Record<string, any>) ?? resp;
 			const state = String(session.state ?? "");
 			if (state.includes(target)) return session;
 			if (["TERMINATED", "ERROR", "FAILED"].some((s) => state.includes(s))) {
-				throw new Error(`Session ${sessionId} entered ${state} while waiting for ${target}.`);
+				throw new Error(`Sandbox ${sessionId} entered ${state} while waiting for ${target}${session.terminalError ? `: ${session.terminalError}` : ""}.`);
 			}
 			if (Date.now() > deadline) {
-				throw new Error(`Timed out waiting for session ${sessionId} to reach ${target} (last state: ${state}).`);
+				throw new Error(`Timed out waiting for sandbox ${sessionId} to reach ${target} (last state: ${state}).`);
 			}
-			await sleep(intervalMs);
+			await sleep(wait);
 		}
 	}
 
 	/** A file's raw bytes. The data plane's ReadFile has no range support, so this is always the whole file. */
-	async readFileBytes(sessionId: string, path: string): Promise<Buffer> {
-		const resp = await this.data(sessionId, "ReadFile", { path });
+	async readFileBytes(sessionId: string, path: string, opts: { maxBytes?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
+		const maxBody = opts.maxBytes === undefined ? undefined : Math.ceil((opts.maxBytes * 4) / 3) + 1024; // base64 in JSON
+		const resp = await this.data(sessionId, "ReadFile", { path }, opts.signal, maxBody);
 		const content = (resp.content ?? resp.data ?? resp.file?.content ?? "") as string;
 		return content ? Buffer.from(content, "base64") : Buffer.alloc(0);
 	}
@@ -539,181 +617,111 @@ export class TenkiClient {
 		return (await this.readFileBytes(sessionId, path)).toString("utf8");
 	}
 
-	async writeTextFile(sessionId: string, path: string, text: string): Promise<Record<string, any>> {
+	async writeTextFile(sessionId: string, path: string, text: string, signal?: AbortSignal): Promise<Record<string, any>> {
 		const content = Buffer.from(text, "utf8").toString("base64");
-		return this.data(sessionId, "WriteFile", { path, content });
+		return this.data(sessionId, "WriteFile", { path, content }, signal);
 	}
 
 	/**
-	 * Read a capture file back, capping what crosses the wire. Stat first: a
-	 * file at or under the cap is read whole; a larger one gets a server-side
-	 * head+tail preview (assembled by `sh` in the sandbox, so the full body
-	 * never leaves it — ReadFile has no range support). The preview file is the
-	 * caller's to clean up (returned as previewPath); the ORIGINAL is theirs to
-	 * keep, so the user can page through the full output afterwards.
+	 * Run a command and return its exit code and output. See capture.ts for how
+	 * output gets back. Truncation does not affect `ok`; failing to read the
+	 * output does, because empty streams next to exit 0 would look like success.
 	 */
-	private async readCaptureFile(
-		sessionId: string,
-		path: string,
-		capBytes: number,
-	): Promise<{ text: string; truncated: boolean; previewPath?: string }> {
-		// Stat is an optimization (skip pulling a body we'd mostly discard), not a
-		// gate: if it fails, fall back to the plain whole read — whose own failure
-		// still surfaces as captureError in the caller.
-		let size: number | undefined;
-		try {
-			const stat = await this.data(sessionId, "Stat", { path });
-			size = Number(stat.size ?? 0); // int64 arrives as a JSON string
-		} catch {
-			size = undefined;
-		}
-		if (size === undefined || !Number.isFinite(size) || size <= capBytes) {
-			return { text: await this.readTextFile(sessionId, path), truncated: false };
-		}
-		const head = Math.floor(capBytes * TRUNCATE_HEAD_FRACTION);
-		const tail = capBytes - head;
-		const previewPath = `${path}.preview`;
-		const marker = `\n[... output truncated: ${size} bytes total, showing the first ${head} and last ${tail}. Full output kept in the sandbox at ${path} ...]\n`;
-		const script = `{ head -c ${head} ${shellQuote(path)}; printf %s ${shellQuote(marker)}; tail -c ${tail} ${shellQuote(path)}; } > ${shellQuote(previewPath)}`;
-		await this.control("ExecuteCommand", { sessionId, command: "sh", args: ["-c", script] });
-		return { text: await this.readTextFile(sessionId, previewPath), truncated: true, previewPath };
-	}
-
-	/**
-	 * Run a command in a session and return stdout/stderr inline.
-	 *
-	 * We wrap the command in `sh -c '<cmd> > out 2> err'`, then read the capture
-	 * files back over the data plane, so output is available through a plain-HTTP
-	 * client. Capture-read failures degrade gracefully into `captureError` rather
-	 * than losing the run — but the result is marked NOT ok, because empty
-	 * stdout/stderr next to a zero exit code would otherwise read as a clean,
-	 * silent success. Streams over maxOutputBytes come back truncated
-	 * (head+tail) with the full capture file retained in the sandbox — see
-	 * readCaptureFile; truncation does not affect `ok`.
-	 */
-	async execCaptured(
-		sessionId: string,
-		command: string,
-		opts: {
-			args?: string[];
-			cwd?: string;
-			env?: Record<string, string>;
-			timeoutSeconds?: number;
-			maxOutputBytes?: number;
-		} = {},
-	): Promise<ExecResult> {
-		const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-		const outPath = `${SANDBOX_HOME}/.mcp-exec-${suffix}.out`;
-		const errPath = `${SANDBOX_HOME}/.mcp-exec-${suffix}.err`;
-
-		const execLine = [command, ...(opts.args ?? [])].map(shellQuote).join(" ");
-		// .trim() only decides WHETHER a cd is emitted; the quoted value passes
-		// through verbatim — trailing/leading whitespace is legal in dir names.
-		// `--` is required: quoting does not stop `cd` from reading a leading-hyphen
-		// value as an option, and `cd -L` silently succeeds into HOME instead of
-		// failing, so the command would then run in the wrong directory.
-		const cd = opts.cwd && opts.cwd.trim() ? `cd -- ${shellQuote(opts.cwd)} && ` : "";
-		const script = `${cd}${execLine} > ${outPath} 2> ${errPath}`;
-
-		const body: Record<string, unknown> = { sessionId, command: "sh", args: ["-c", script] };
-		if (opts.env && Object.keys(opts.env).length) body.env = opts.env;
-		if (opts.timeoutSeconds && opts.timeoutSeconds > 0) body.timeout = `${opts.timeoutSeconds}s`;
-
-		const resp = await this.control("ExecuteCommand", body);
+	async execCaptured(sessionId: string, command: string, opts: ExecOptions = {}, signal?: AbortSignal): Promise<ExecResult> {
+		const plan = planCapture(command, opts);
+		const timeout = opts.timeoutSeconds ? { timeout: `${opts.timeoutSeconds + API_TIMEOUT_GRACE_SECONDS}s` } : {};
+		// Minted alongside the command, so a cold cache costs no extra round trip. Errors surface on the read.
+		this.credentialFor(sessionId).catch(() => {});
+		const resp = await this.control(
+			"ExecuteCommand",
+			{ sessionId, command: "sh", args: plan.argv, env: plan.env, ...timeout },
+			undefined,
+			signal,
+		);
 		const execution = (resp.execution as Record<string, any>) ?? resp;
-		// proto3 omits zero-valued fields: an absent exitCode means 0 (success).
-		// A non-numeric shape coerces to NaN, which the exec outputSchema rejects,
-		// failing the whole call and discarding the run's output — normalize an
-		// unparseable code to -1 so the user still gets their stdout/stderr.
-		const rawExit = typeof execution.exitCode === "number" ? execution.exitCode : Number(execution.exitCode ?? 0);
+		// proto3 omits zero values, so an absent code is 0; an unparseable one must not pass for success.
+		const rawExit = Number(execution.exitCode ?? 0);
 		const exitCode = Number.isFinite(rawExit) ? Math.trunc(rawExit) : -1;
+		const apiTimedOut = String(execution.status ?? "").includes("TIMED_OUT");
 
-		const cap = Math.max(MIN_OUTPUT_BYTES, Math.floor(opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES));
-		let stdout = "";
-		let stderr = "";
+		let captured: ReturnType<typeof parseCapture>;
 		let captureError: string | undefined;
-		let stdoutTruncated = false;
-		let stderrTruncated = false;
-		// Truncated originals are KEPT (their path is returned) so the caller can
-		// page through them; everything else — untruncated captures, previews — is
-		// removed.
-		const toRemove: string[] = [];
 		try {
-			const [out, err] = await Promise.all([
-				this.readCaptureFile(sessionId, outPath, cap),
-				this.readCaptureFile(sessionId, errPath, cap),
-			]);
-			stdout = out.text;
-			stderr = err.text;
-			stdoutTruncated = out.truncated;
-			stderrTruncated = err.truncated;
-			if (out.previewPath) toRemove.push(out.previewPath);
-			if (err.previewPath) toRemove.push(err.previewPath);
+			const file = await this.readFileBytes(sessionId, plan.resultPath, { maxBytes: 2 * plan.cap + MAX_CAPTURE_HEADER_BYTES, signal }).catch((e: unknown) => {
+				if (e instanceof ApiError && (e.code === "not_found" || e.status === 404)) return undefined;
+				throw e;
+			});
+			captured = (file && parseCapture(file, plan.cap)) ?? (await this.readUnpacked(sessionId, plan));
 		} catch (e) {
 			captureError = (e as Error).message;
 		}
-		if (!stdoutTruncated) toRemove.push(outPath);
-		if (!stderrTruncated) toRemove.push(errPath);
-		try {
-			await this.control("ExecuteCommand", { sessionId, command: "rm", args: ["-f", ...toRemove] });
-		} catch {
-			// Session may have gone away; capture files die with it.
-		}
+		const out = captured ?? { exitCode, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), stdoutTotal: 0, stderrTotal: 0, home: "" };
+		const outTruncated = out.stdoutTotal > plan.cap;
+		const errTruncated = out.stderrTotal > plan.cap;
+		const at = (path: string) => (out.home ? `${out.home}${path.slice(path.lastIndexOf("/"))}` : path);
+		this.background(this.removeQuietly(sessionId, [plan.resultPath, ...(out.home ? [] : [...(outTruncated ? [] : [plan.outPath]), ...(errTruncated ? [] : [plan.errPath])])]));
 
 		return {
-			command,
-			args: opts.args ?? [],
-			stdout,
-			stderr,
 			exitCode,
 			ok: exitCode === 0 && !captureError,
+			stdout: renderStream(out.stdout, out.stdoutTotal, plan.cap, at(plan.outPath)),
+			stderr: renderStream(out.stderr, out.stderrTotal, plan.cap, at(plan.errPath)),
+			...(apiTimedOut || out.timedOut ? { timedOut: true } : {}),
 			...(captureError ? { captureError } : {}),
-			...(stdoutTruncated ? { stdoutTruncated: true, stdoutPath: outPath } : {}),
-			...(stderrTruncated ? { stderrTruncated: true, stderrPath: errPath } : {}),
+			...(outTruncated ? { stdoutTruncated: true, stdoutPath: at(plan.outPath) } : {}),
+			...(errTruncated ? { stderrTruncated: true, stderrPath: at(plan.errPath) } : {}),
 		};
 	}
 
+	/** The wrapper was killed before it packed the output: read the stream files it left behind. */
+	private async readUnpacked(sessionId: string, plan: { outPath: string; errPath: string; cap: number }) {
+		const read = async (path: string) => {
+			const size = Number((await this.data(sessionId, "Stat", { path })).size ?? 0);
+			if (size > MAX_FALLBACK_READ_BYTES) throw new Error(`output is ${size} bytes; read it in the sandbox at ${path}`);
+			const bytes = await this.readFileBytes(sessionId, path);
+			return { bytes: headAndTail(bytes, plan.cap), total: bytes.length };
+		};
+		const [out, err] = await Promise.all([read(plan.outPath), read(plan.errPath)]);
+		return { exitCode: -1, timedOut: false, stdout: out.bytes, stderr: err.bytes, stdoutTotal: out.total, stderrTotal: err.total, home: "" };
+	}
+
+	private async removeQuietly(sessionId: string, paths: string[]): Promise<void> {
+		await Promise.allSettled(paths.map((path) => this.data(sessionId, "Remove", { path })));
+	}
+
 	/**
-	 * One-shot: boot a throwaway sandbox, run code (shell / python / javascript),
-	 * return its output, and terminate the sandbox. Cost-guarded (1 vCPU, 1 GB,
-	 * 10-min cap, 5-min idle) so an ephemeral run can never leak a billing session.
+	 * Boot a throwaway sandbox, run code, return its output, terminate it.
+	 * Small and short-lived by construction, so if the terminate is lost the
+	 * sandbox is paused within minutes.
 	 */
 	async runCode(
 		language: Language,
 		code: string,
-		opts: { env?: Record<string, string>; timeoutSeconds?: number } = {},
-	): Promise<ExecResult & { sessionId: string; language: Language }> {
-		const owner = await this.resolveOwner();
-		const create = await this.control("CreateSession", {
-			cpuCores: 1,
-			memoryMb: 1024,
-			maxDuration: "600s",
-			idleTimeoutMinutes: 5,
-			...(owner.ownerType ? { ownerType: owner.ownerType } : {}),
-			...(owner.ownerId ? { ownerId: owner.ownerId } : {}),
-			...(owner.workspaceId ? { workspaceId: owner.workspaceId } : {}),
-			...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}),
-		});
-		const session = (create.session as Record<string, any>) ?? create;
-		const sessionId = (session.id ?? create.sessionId ?? create.id) as string;
-		if (!sessionId) throw new Error("runCode: could not read the created session id from CreateSession.");
-
+		opts: { env?: Record<string, string>; timeoutSeconds?: number; maxOutputBytes?: number } = {},
+		signal?: AbortSignal,
+	): Promise<ExecResult> {
+		// Shutdown waits for this call too, so that it gets to terminate its sandbox.
+		let finished = () => {};
+		this.background(new Promise<void>((resolve) => (finished = resolve)));
+		let sessionId: string | undefined;
 		try {
-			await this.waitForState(sessionId, "RUNNING");
-			const { file, command, args } = interpreterFor(language);
-			await this.writeTextFile(sessionId, file, code);
-			const result = await this.execCaptured(sessionId, command, {
-				args,
-				env: opts.env,
-				timeoutSeconds: opts.timeoutSeconds,
-			});
-			return { sessionId, language, ...result };
+			const owner = await this.resolveOwner();
+			const lifetime = Math.max(600, (opts.timeoutSeconds ?? 0) + 120);
+			const { session } = await this.createSession(
+				{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
+				signal,
+			);
+			sessionId = session.id as string;
+			await this.untilRunning(session, signal);
+			const { file, command } = INTERPRETERS[language];
+			await this.writeTextFile(sessionId, file, code, signal);
+			const { stdoutPath, stderrPath, ...result } = await this.execCaptured(sessionId, command, { args: [file], ...opts }, signal);
+			// The full output dies with the sandbox, so do not point at it.
+			const gone = (text: string, path?: string) => (path ? text.replace(`; full output in the sandbox at ${path}`, "") : text);
+			return { ...result, stdout: gone(result.stdout, stdoutPath), stderr: gone(result.stderr, stderrPath) };
 		} finally {
-			try {
-				await this.control("TerminateSession", { sessionId });
-			} catch {
-				// Best-effort teardown; the idle/max-duration guards reap it regardless.
-			}
+			if (sessionId) this.background(this.control("TerminateSession", { sessionId }));
+			finished();
 		}
 	}
 }

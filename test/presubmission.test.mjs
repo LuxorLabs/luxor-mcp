@@ -18,7 +18,8 @@ import { fileURLToPath } from "node:url";
 
 const DIST = join(dirname(dirname(fileURLToPath(import.meta.url))), "dist");
 const { createServer } = await import(join(DIST, "server.js"));
-const { TOOL_TITLES } = await import(join(DIST, "tools", "titles.js"));
+const { TOOLSET_NAMES } = await import(join(DIST, "tool.js"));
+const EVERYTHING = { toolsets: TOOLSET_NAMES, readOnly: false, disabled: new Set(), credentialed: true };
 
 let pass = 0, fail = 0;
 const check = (name, cond, detail = "") => {
@@ -28,7 +29,7 @@ const check = (name, cond, detail = "") => {
 
 /** Connect an in-memory client to a server built around a stubbed API client. */
 async function connect(stub) {
-	const server = createServer(stub);
+	const server = createServer(stub, { exposure: EVERYTHING });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	const client = new Client({ name: "presubmission-test", version: "1.0.0" });
 	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -53,10 +54,6 @@ class Stub {
 
 	check("every tool has a non-empty top-level title", tools.every((t) => typeof t.title === "string" && t.title.trim().length > 0), names.filter((n) => !byName[n].title).join(","));
 	check("annotations.title equals the top-level title", tools.every((t) => t.annotations?.title === t.title));
-	const missing = names.filter((n) => !(n in TOOL_TITLES));
-	check("every tool has an explicit TOOL_TITLES entry (no name-derived fallback)", missing.length === 0, missing.join(","));
-	const stale = Object.keys(TOOL_TITLES).filter((n) => !names.includes(n));
-	check("no TOOL_TITLES entry for an unregistered tool", stale.length === 0, stale.join(","));
 	check("titles are unique", new Set(tools.map((t) => t.title)).size === tools.length);
 	check(
 		"every tool declares readOnlyHint and destructiveHint as booleans",
@@ -85,13 +82,13 @@ class Stub {
 		"tenki_exec", "tenki_write_file", "tenki_move_path", "tenki_git_checkout", "tenki_get_upload_url",
 		"tenki_update_sandbox", "tenki_update_snapshot", "tenki_update_volume", "tenki_update_template",
 		"tenki_update_egress_policy", "tenki_update_workspace_preview_domains", "tenki_update_ssh_keys",
-		"tenki_pause_sandbox", "tenki_open_preview", "tenki_bind_preview_url", "tenki_resize_volume",
+		"tenki_pause_sandbox", "tenki_open_preview", "tenki_bind_preview_url",
 		"tenki_cancel_template_build", "tenki_terminate_sandbox", "tenki_remove_path", "tenki_delete_volume",
 		"tenki_build_template", // image_name publishes a new latest version of an existing reference
 	];
 	const notDestructive = mustBeDestructive.filter((n) => !destructive(n));
 	check("tools that overwrite, modify, interrupt or delete carry destructiveHint", notDestructive.length === 0, notDestructive.join(","));
-	const mustBeAdditive = ["tenki_create_sandbox", "tenki_run_code", "tenki_fork_sandbox", "tenki_git_clone", "tenki_create_snapshot", "tenki_extend_sandbox"];
+	const mustBeAdditive = ["tenki_create_sandbox", "tenki_run_code", "tenki_fork_sandbox", "tenki_git_clone", "tenki_create_snapshot"];
 	check("create/extend tools are additive (not read-only, not destructive)", mustBeAdditive.every(additive), mustBeAdditive.filter((n) => !additive(n)).join(","));
 	check("git diff/log and read_file are read-only", ["tenki_git_diff", "tenki_git_log", "tenki_read_file"].every(ro));
 	const misnamedReads = tools.filter((t) => /^tenki_(update|delete|terminate|remove|write|set)_/.test(t.name) && t.annotations.destructiveHint !== true).map((t) => t.name);
@@ -102,8 +99,8 @@ class Stub {
 // 2) tenki_read_file: bounded, pageable, never splits a UTF-8 character
 {
 	const small = Buffer.from("hello\n");
-	// 70 000 bytes: ASCII with a 3-byte character (€) straddling the 65 536 default cut.
-	const big = Buffer.concat([Buffer.alloc(65_535, "a"), Buffer.from("€"), Buffer.alloc(4_462, "b")]);
+	// 40 000 bytes: ASCII with a 3-byte character (€) straddling the 32 768 default cut.
+	const big = Buffer.concat([Buffer.alloc(32_767, "a"), Buffer.from("€"), Buffer.alloc(7_230, "b")]);
 	const client = await connect(new Stub({ "/home/tenki/small.txt": small, "/home/tenki/big.txt": big }));
 	const read = (args) => client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", ...args } });
 
@@ -111,14 +108,14 @@ class Stub {
 	check("small file → whole content, totalBytes, no truncation fields", s.content === "hello\n" && s.totalBytes === 6 && s.truncated === undefined && s.nextOffset === undefined, JSON.stringify(s));
 
 	const p1 = json(await read({ path: "/home/tenki/big.txt" }));
-	check("large file → default cap of 65536 bytes, truncated with nextOffset", p1.truncated === true && p1.totalBytes === 70_000 && Buffer.byteLength(p1.content) <= 65_536, JSON.stringify({ ...p1, content: p1.content.length }));
-	check("cut backs off to a character boundary (no U+FFFD, € not split)", !p1.content.includes("�") && p1.nextOffset === 65_535, `nextOffset=${p1.nextOffset}`);
+	check("large file → default cap of 32768 bytes, truncated with nextOffset", p1.truncated === true && p1.totalBytes === 40_000 && Buffer.byteLength(p1.content) <= 32_768, JSON.stringify({ ...p1, content: p1.content.length }));
+	check("cut backs off to a character boundary (no U+FFFD, € not split)", !p1.content.includes("�") && p1.nextOffset === 32_767, `nextOffset=${p1.nextOffset}`);
 	const p2 = json(await read({ path: "/home/tenki/big.txt", offset: p1.nextOffset }));
-	check("next page starts at nextOffset and finishes the file", p2.offset === 65_535 && p2.truncated === undefined && p2.content.startsWith("€"));
+	check("next page starts at nextOffset and finishes the file", p2.offset === 32_767 && p2.truncated === undefined && p2.content.startsWith("€"));
 	check("pages reassemble the exact original bytes", Buffer.from(p1.content + p2.content).equals(big));
 
-	const mid = json(await read({ path: "/home/tenki/big.txt", offset: 65_536 }));
-	check("an offset inside a character moves forward to the next character", mid.offset === 65_538 && !mid.content.includes("�"), `offset=${mid.offset}`);
+	const mid = json(await read({ path: "/home/tenki/big.txt", offset: 32_768 }));
+	check("an offset inside a character moves forward to the next character", mid.offset === 32_770 && !mid.content.includes("�"), `offset=${mid.offset}`);
 	const capped = json(await read({ path: "/home/tenki/big.txt", max_bytes: 1024 }));
 	check("max_bytes bounds the returned content", Buffer.byteLength(capped.content) === 1024 && capped.nextOffset === 1024);
 	const past = await read({ path: "/home/tenki/small.txt", offset: 7 });
@@ -222,7 +219,7 @@ class Stub {
 	// Output is capped like tenki_exec / tenki_read_file.
 	stub.output = "x".repeat(70_000) + "€";
 	const big = json(await client.callTool({ name: "tenki_git_log", arguments: { session_id: sid, directory: "hw" } }));
-	check("git output over 64 KiB is truncated with totalBytes and a note", big.truncated === true && big.totalBytes === 70_003 && Buffer.byteLength(big.output) === 65_536 && /max_count/.test(big.note), JSON.stringify({ ...big, output: big.output?.length }));
+	check("git output over 32 KiB is truncated with totalBytes and a note", big.truncated === true && big.totalBytes === 70_003 && Buffer.byteLength(big.output) === 32_768 && /max_count/.test(big.note), JSON.stringify({ ...big, output: big.output?.length }));
 	stub.output = "small";
 	const smallOut = json(await client.callTool({ name: "tenki_git_log", arguments: { session_id: sid, directory: "hw" } }));
 	check("small git output is returned unchanged with no truncation fields", smallOut.output === "small" && smallOut.truncated === undefined);

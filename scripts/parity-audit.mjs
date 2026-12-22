@@ -95,6 +95,7 @@ const DEPRECATED = {
 const HELPER_COVERAGE = new Set([
 	"ReadFile", "WriteFile", // read_file/write_file → client.readFileBytes/writeTextFile
 	"ExecuteCommand", // exec/run_code/move_path → client.execCaptured
+	"CreateSession", // create_sandbox/run_code → client.createSession
 ]);
 
 // ── Detect called methods from the tool source ────────────────────────────────
@@ -102,8 +103,8 @@ const called = new Set(HELPER_COVERAGE);
 for (const f of fs.readdirSync(toolsDir)) {
 	if (!f.endsWith(".ts")) continue;
 	const src = fs.readFileSync(path.join(toolsDir, f), "utf8");
-	for (const m of src.matchAll(/client\.control\(\s*"([A-Za-z]+)"/g)) called.add(m[1]);
-	for (const m of src.matchAll(/client\.data\(\s*[a-z_]+\s*,\s*"([A-Za-z]+)"/g)) called.add(m[1]);
+	// Everything before the request body: a method can be picked by a condition.
+	for (const m of src.matchAll(/client\.(?:control|data)\(([^{;]*)/g)) for (const [, name] of m[1].matchAll(/"([A-Z][A-Za-z]+)"/g)) called.add(name);
 }
 
 // ── Report ────────────────────────────────────────────────────────────────────

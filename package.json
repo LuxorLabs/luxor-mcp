@@ -1,6 +1,6 @@
 {
   "name": "@tenkicloud/mcp",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "mcpName": "io.github.LuxorLabs/tenki-mcp",
   "description": "Model Context Protocol server for Luxor Sandbox (Luxor Agent Cloud): disposable microVM sandboxes for AI agents. Create sandboxes, run code, read/write files, run git, expose preview URLs, from any MCP client.",
   "type": "module",
@@ -22,7 +22,7 @@
     "prepack": "npm run build",
     "prepublishOnly": "npm run build",
     "pretest": "npm run build",
-    "test": "node test/offline.test.mjs && node test/presubmission.test.mjs && node test/public-shapes.test.mjs && node test/exec-output.test.mjs && node test/http-input.test.mjs && node test/oauth-http.test.mjs && node test/security.test.mjs && node test/client-net.test.mjs && node test/wire-shapes.test.mjs",
+    "test": "node test/offline.test.mjs && node test/presubmission.test.mjs && node test/public-shapes.test.mjs && node test/exec-output.test.mjs && node test/http-input.test.mjs && node test/oauth-http.test.mjs && node test/security.test.mjs && node test/client-net.test.mjs && node test/wire-shapes.test.mjs && node --test test/surface.test.mjs test/exec.test.mjs test/http.test.mjs test/stdio.test.mjs",
     "test:all": "npm run build && node test/run.mjs",
     "test:offline": "npm run build && node test/offline.test.mjs"
   },

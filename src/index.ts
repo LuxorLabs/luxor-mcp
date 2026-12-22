@@ -15,10 +15,11 @@
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { TenkiClient } from "./client.js";
+import { settle, TenkiClient } from "./client.js";
 import { createServer } from "./server.js";
 import { startHttp } from "./http.js";
 import { readEnv } from "./env.js";
+import { extendKeepAlive } from "./keepAlive.js";
 import { toolName } from "./toolNames.js";
 
 // A missing credential is NOT fatal: exiting here is reported by MCP clients as
@@ -49,15 +50,44 @@ const client = token
 		})
 	: null;
 
+/** How long a stopping server waits for running calls, and then for throwaway sandboxes to be terminated. */
+const DRAIN_MS = 20_000;
+const CLEANUP_MS = 5_000;
+const upTo = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise((r) => setTimeout(r, ms))]);
+
+const turn = () => new Promise((r) => setImmediate(r));
+
 async function main() {
+	extendKeepAlive();
 	if ((readEnv("MCP_TRANSPORT") || "stdio").toLowerCase() === "http") {
 		const httpServer = startHttp(client, Number(process.env.PORT) || 3000);
 		for (const sig of ["SIGINT", "SIGTERM"] as const) {
-			process.on(sig, () => httpServer.close(() => process.exit(0)));
+			process.once(sig, async () => {
+				await upTo(DRAIN_MS, new Promise((r) => httpServer.close(r)));
+				httpServer.closeAllConnections(); // aborts what is still running
+				await upTo(CLEANUP_MS, settle());
+				process.exit(0);
+			});
 		}
 		return;
 	}
-	const server = createServer(client);
+	const running = new Set<Promise<unknown>>();
+	const server = createServer(client, { running });
+	const exit = async () => {
+		await server.close(); // aborts what is still running
+		await upTo(CLEANUP_MS, settle());
+		process.exit(0);
+	};
+	// Requests can arrive right before the end of input, e.g. from a pipe, and still get their answers.
+	const drain = async () => {
+		await turn();
+		while (running.size) {
+			await Promise.allSettled(running);
+			await turn();
+		}
+	};
+	process.stdin.on("end", () => void upTo(DRAIN_MS, drain()).then(exit));
+	for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, exit);
 	const transport = new StdioServerTransport();
 	await server.connect(transport);
 	console.error("tenki-mcp running on stdio");

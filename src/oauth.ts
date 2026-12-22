@@ -6,6 +6,10 @@ const DEFAULT_SCOPE = "mcp";
 const DEFAULT_RESOURCE_NAME = "Luxor MCP";
 const FETCH_TIMEOUT_MS = 8_000;
 const TOKEN_CACHE_MS = 15_000;
+const MAX_CACHED_TOKENS = 2_000;
+/** Renew a delegation this long before it expires, so a request that starts now still arrives in time. */
+const DELEGATION_MARGIN_MS = 20_000;
+const DEFAULT_DELEGATION_MS = 60_000;
 const EXCHANGE_PROCEDURE =
 	"/tenki.cloud.identity.private.v1beta1.IdentityPrivateService/ExchangeMcpOAuthToken";
 
@@ -32,6 +36,21 @@ export interface DelegatedAuthorization {
 	scope: string[];
 	expiresAt?: number;
 	apiDelegationToken: string;
+	/** When the API stops accepting apiDelegationToken. Far sooner than the access token itself. */
+	delegationExpiresAt?: number;
+}
+
+/** The identity service did not answer, so nothing is known about the token. */
+export class IdentityUnavailable extends Error {}
+
+/** `exp` of a JWT we were just handed by the identity service. Used only to schedule renewal, never to authorize. */
+function jwtExpiry(token: string): number | undefined {
+	try {
+		const { exp } = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { exp?: unknown };
+		return typeof exp === "number" ? exp * 1000 : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function trimUrl(value: string): string {
@@ -73,43 +92,70 @@ function stringArray(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-async function fetchJson(url: string, init: RequestInit = {}): Promise<JsonRecord> {
-	const response = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-	const text = await response.text();
-	let body: JsonRecord = {};
+/** The exchange response, or null when the identity service rejected the token. */
+async function exchange(url: string, init: RequestInit): Promise<JsonRecord | null> {
+	let status = 0;
+	let body: JsonRecord | undefined;
 	try {
-		body = text ? (JSON.parse(text) as JsonRecord) : {};
+		const response = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+		status = response.status;
+		body = JSON.parse((await response.text()) || "{}") as JsonRecord;
 	} catch {
-		throw new Error(`upstream returned non-JSON HTTP ${response.status}`);
+		/* handled below: no usable answer */
 	}
-	if (!response.ok) throw new Error(`upstream returned HTTP ${response.status}`);
-	return body;
+	if (body && status >= 200 && status < 300) return body;
+	if (status === 401 || status === 403) return null;
+	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}`);
 }
 
 export class OAuthTokenVerifier {
 	private readonly cache = new Map<string, { authorization: DelegatedAuthorization; cachedUntil: number }>();
+	private readonly inflight = new Map<string, Promise<DelegatedAuthorization | null>>();
 
 	constructor(private readonly config: OAuthConfig) {}
 
+	/** The caller behind an access token, or null when it is not valid. Throws IdentityUnavailable when that cannot be told. */
 	async verify(token: string): Promise<DelegatedAuthorization | null> {
 		const digest = tokenDigest(token);
 		const cached = this.cache.get(digest);
 		if (cached && cached.cachedUntil > Date.now()) return cached.authorization;
-
-		let body: JsonRecord;
-		try {
-			body = await fetchJson(`${this.config.identityUrl}${EXCHANGE_PROCEDURE}`, {
-				method: "POST",
-				headers: {
-					"X-Service-Token": this.config.identityServiceToken,
-					"Content-Type": "application/json",
-					"Connect-Protocol-Version": "1",
-				},
-				body: JSON.stringify({ accessToken: token }),
-			});
-		} catch {
-			return null;
+		let pending = this.inflight.get(digest);
+		if (!pending) {
+			pending = this.exchangeToken(token, digest).finally(() => this.inflight.delete(digest));
+			this.inflight.set(digest, pending);
 		}
+		return pending;
+	}
+
+	/**
+	 * A source of API credentials for one request. Long tool calls outlive the
+	 * delegation they started with, so it is renewed from the same access token,
+	 * and only for the same caller.
+	 */
+	delegationFor(token: string, initial: DelegatedAuthorization): () => Promise<string> {
+		let current = initial;
+		const binding = authorizationBinding(initial);
+		return async () => {
+			if ((current.delegationExpiresAt ?? 0) - DELEGATION_MARGIN_MS > Date.now()) return current.apiDelegationToken;
+			this.cache.delete(current.tokenDigest);
+			const renewed = await this.verify(token);
+			if (!renewed || authorizationBinding(renewed) !== binding) throw new Error("The login behind this connection is no longer valid. Reconnect the server.");
+			current = renewed;
+			return current.apiDelegationToken;
+		};
+	}
+
+	private async exchangeToken(token: string, digest: string): Promise<DelegatedAuthorization | null> {
+		const body = await exchange(`${this.config.identityUrl}${EXCHANGE_PROCEDURE}`, {
+			method: "POST",
+			headers: {
+				"X-Service-Token": this.config.identityServiceToken,
+				"Content-Type": "application/json",
+				"Connect-Protocol-Version": "1",
+			},
+			body: JSON.stringify({ accessToken: token }),
+		});
+		if (!body) return null;
 
 		const subject = typeof body.subject === "string" ? body.subject.trim() : "";
 		const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
@@ -138,11 +184,14 @@ export class OAuthTokenVerifier {
 			scope,
 			...(expiresAt !== undefined ? { expiresAt } : {}),
 			apiDelegationToken,
+			delegationExpiresAt: jwtExpiry(apiDelegationToken) ?? Date.now() + DEFAULT_DELEGATION_MS,
 		};
-		this.cache.set(digest, {
-			authorization,
-			cachedUntil: Math.min(Date.now() + TOKEN_CACHE_MS, expiresAt ?? Number.POSITIVE_INFINITY),
-		});
+		const now = Date.now();
+		if (this.cache.size >= MAX_CACHED_TOKENS) {
+			for (const [key, entry] of this.cache) if (entry.cachedUntil <= now) this.cache.delete(key);
+			if (this.cache.size >= MAX_CACHED_TOKENS) this.cache.delete(this.cache.keys().next().value!);
+		}
+		this.cache.set(digest, { authorization, cachedUntil: Math.min(now + TOKEN_CACHE_MS, expiresAt ?? Number.POSITIVE_INFINITY) });
 		return authorization;
 	}
 }

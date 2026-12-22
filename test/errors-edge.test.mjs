@@ -52,7 +52,7 @@ function fail(name, e) {
 }
 
 const API_FAIL = /Tenki [\w ]*failed \(\d/i; // "Tenki GetSession failed (404 …)" / "Tenki data ReadFile failed (500…)"
-const ZOD_FAIL = /Input validation error|-32602/i;
+const ZOD_FAIL = /Nothing was (sent|terminated)/;
 const FIVE_XX = /\(5\d\d/;
 const HANG = /timed out|timeout/i;
 const NOTFOUND = /not.?found|does not exist|no such|unknown|invalid|404|403|permission|unauthor|conflict|precondition|not .*(?:running|paused|active)|already/i;
@@ -89,7 +89,7 @@ async function expectCleanNoOp(name, args) {
 }
 
 const findings = [];
-let runSid = null; // ephemeral run_code session id (for the self-teardown check)
+const suiteStart = Date.now() - 5_000; // tolerates clock skew
 let B = null; // long-lived RUNNING sandbox for the illegal-transition guards
 
 try {
@@ -144,9 +144,9 @@ try {
 		await expectNotFound("tenki_get_preview_url", { preview_url_id: "prev_000" });
 	});
 
-	await h.check("notfound: an unknown tool name returns a clean 'not found'", async () => {
+	await h.check("notfound: an unknown tool name lists the available ones", async () => {
 		const msg = await h.expectError("tenki_does_not_exist", {});
-		if (!/not found/i.test(msg)) throw new Error(`expected 'not found', got: ${msg.slice(0, 160)}`);
+		if (!/Unknown tool/.test(msg)) throw new Error(`expected 'Unknown tool', got: ${msg.slice(0, 160)}`);
 	});
 
 	// ── idempotency: repeat delete of GHOST ids is a clean no-op (never provisions anything) ─
@@ -259,7 +259,6 @@ try {
 	// ── run_code edges: env injection + surfaced non-zero exit (data-plane; exitCode is control-plane) ─
 	await h.checkData("run_code: env injected + non-zero exit surfaced (ok:false, exitCode 7)", async () => {
 		const r = await h.call("tenki_run_code", { language: "shell", code: 'printf "env-%s" "$FOO"; exit 7', env: { FOO: "bar" } });
-		runSid = r.sessionId ?? null;
 		// exitCode + ok ride the control-plane ExecuteCommand response — assert regardless of capture health.
 		if (r.exitCode !== 7) throw new Error(`expected exitCode 7, got ${r.exitCode}: ${JSON.stringify(r).slice(0, 160)}`);
 		if (r.ok !== false) throw new Error(`expected ok:false on a non-zero exit: ${JSON.stringify(r).slice(0, 160)}`);
@@ -279,22 +278,19 @@ try {
 	});
 
 	// ── run_code self-teardown (control-plane; no billing leak) ───────────────────────────
-	if (runSid) {
-		await h.check("run_code: ephemeral sandbox self-terminated (no billing leak)", async () => {
-			let st = "";
-			try {
-				const g = await h.call("tenki_get_sandbox", { session_id: runSid });
-				st = String((g.session ?? g).state ?? "");
-			} catch (e) {
-				if (API_FAIL.test(e?.message ?? "") || NOTFOUND.test(e?.message ?? "")) return; // gone == terminated
-				throw e;
-			}
-			if (!/TERMINAT/i.test(st))
-				throw new Error(`ephemeral run_code sandbox not terminated (state: ${st}) — billing leak`);
-		});
-	} else {
-		skip("run_code: ephemeral sandbox self-terminated (no billing leak)", "env/exit run_code was skipped");
-	}
+	await h.check("run_code: ephemeral sandbox self-terminated (no billing leak)", async () => {
+		// run_code returns before its sandbox is gone, and gives it no name, so the platform makes one up.
+		const unnamed = /^[a-z]+-[a-z]+-[0-9a-f]{4}$/;
+		for (let attempt = 0; ; attempt++) {
+			const { sessions } = await h.call("tenki_list_sandboxes", { include_terminated: true, page_size: 100 });
+			const mine = sessions.filter((x) => unnamed.test(x.name) && Date.parse(x.createdAt) >= suiteStart);
+			if (!mine.length) throw new Error("no run_code sandbox found");
+			const alive = mine.filter((x) => !/TERMINAT/.test(x.state));
+			if (!alive.length) return;
+			if (attempt === 10) throw new Error(`run_code sandbox still ${alive[0].state} — billing leak`);
+			await new Promise((r) => setTimeout(r, 1000));
+		}
+	});
 } catch (e) {
 	console.error("suite error:", e?.message ?? e);
 } finally {

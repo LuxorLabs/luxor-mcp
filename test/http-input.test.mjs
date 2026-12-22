@@ -53,11 +53,11 @@ try {
 	const client = new Client({ name: "http-input-test", version: "1.0.0" });
 	await client.connect(transport);
 	const { tools } = await client.listTools();
-	if (tools.length !== 82) throw new Error(`normal MCP request returned ${tools.length} tools; expected 82`);
+	if (!tools.some((t) => t.name === "tenki_exec")) throw new Error("a normal MCP request did not list tenki_exec");
 	await client.close();
 
 	console.log("✓ oversized chunked POST rejected with 413");
-	console.log("✓ normal MCP initialization still advertises 82 tools");
+	console.log("✓ normal MCP initialization still lists the tools");
 } finally {
 	await new Promise((resolve) => server.close(resolve));
 }

@@ -17,7 +17,7 @@ try {
 	// ── identity ────────────────────────────────────────────────────────────────
 	await h.check("identity: whoami", async () => {
 		const r = await h.call("tenki_whoami");
-		if (r.ownerType !== "USER") throw new Error(`unexpected: ${JSON.stringify(r).slice(0, 80)}`);
+		if (!r.ownerId || !r.workspaces?.length) throw new Error(`unexpected: ${JSON.stringify(r).slice(0, 80)}`);
 	});
 
 	// ── sandbox lifecycle ─────────────────────────────────────────────────────────
@@ -84,9 +84,10 @@ try {
 	// ── ports / previews (control plane; needs allow_inbound) ────────────────────────
 	await h.check("previews: expose → create_preview_url → list → unexpose", async () => {
 		await h.call("tenki_expose_port", { session_id: net.sessionId, port: 8080 });
-		const p = await h.call("tenki_create_preview_url", { session_id: net.sessionId, port: 8080, slug: "cov-preview" });
+		const p = await h.call("tenki_create_preview_url", { session_id: net.sessionId, port: 8080, slug: `cov-${Date.now().toString(36)}` });
 		if (!JSON.stringify(p).match(/http|url/i)) throw new Error(`no url in preview response`);
 		await h.call("tenki_list_preview_urls", { session_id: net.sessionId });
+		await h.call("tenki_delete_preview_url", { preview_url_id: (p.previewUrl ?? p).id });
 		await h.call("tenki_unexpose_port", { session_id: net.sessionId, port: 8080 });
 	});
 

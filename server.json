@@ -3,7 +3,7 @@
   "name": "io.github.LuxorLabs/tenki-mcp",
   "title": "Luxor Sandbox MCP",
   "description": "Disposable microVM sandboxes for AI agents: run code, read/write files, git, preview URLs.",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "websiteUrl": "https://luxor.ai/?utm_source=mcp-registry&utm_medium=mcp-registry&utm_campaign=mcp-registry",
   "repository": {
     "url": "https://github.com/LuxorLabs/tenki-mcp",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@tenkicloud/mcp",
-      "version": "0.4.4",
+      "version": "0.5.0",
       "transport": {
         "type": "stdio"
       },

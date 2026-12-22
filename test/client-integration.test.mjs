@@ -5,12 +5,12 @@
  *
  * Covers the client-integration scenarios:
  *   • mcp-handshake-toolslist        — handshake + protocol negotiation (latest AND an
- *                                       older pinned version) + tools/list advertises all
- *                                       82 tools with valid, unique, described object schemas.
+ *                                       older pinned version) + tools/list advertises the
+ *                                       default tools with valid, unique, described object schemas.
  *   • stdout-purity-and-clean-shutdown — stdout carries ONLY JSON-RPC frames (0 bytes idle,
  *                                       banner/logs on stderr); client.close / stdin-EOF /
  *                                       SIGTERM each exit fast with no orphaned pid.
- *   • startup-and-auth-contract      — no key → exit 1 with the documented stderr line;
+ *   • startup-and-auth-contract      — no key → boots, says so on stderr, exits 0 on EOF;
  *                                       TENKI_AUTH_TOKEN fallback starts; bogus tk_/ory_st_/
  *                                       no-prefix keys each surface a clean 401 through the
  *                                       normal tool-result channel, token never echoed.
@@ -34,7 +34,7 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SERVER = join(REPO_ROOT, "dist", "index.js");
 const OLDER_PROTOCOL = "2024-11-05"; // a known older supported MCP protocol version (must still negotiate)
 const NAME_RE = /^tenki_[a-z0-9_]+$/;
-const DOC_STDERR = "set TENKI_API_KEY (or TENKI_AUTH_TOKEN)"; // documented no-key stderr line
+const DOC_STDERR = "no credential, starting in unauthenticated mode";
 const BANNER = "tenki-mcp running on stdio";
 
 /** Minimal, hermetic env: never inherit the runner's real TENKI_* so probes are deterministic. */
@@ -172,8 +172,8 @@ try {
 		must(caps?.tools?.listChanged === true, `capabilities.tools.listChanged=${JSON.stringify(caps?.tools)}`);
 	});
 
-	await h.check(`tools/list: exactly ${h.tools.length} unique tenki_* tools, all described with object schemas`, async () => {
-		must(h.tools.length === 82, `advertised ${h.tools.length} tools (documented surface = 82 (81 workflow tools + tenki_auth_status); any drift is a regression)`);
+	await h.check(`tools/list: ${h.tools.length} unique tenki_* tools, all described with object schemas`, async () => {
+		must(h.tools.length > 0 && h.tools.length < 25, `advertised ${h.tools.length} tools; the default set stays under 25`);
 		const names = h.tools.map((t) => t.name);
 		const dupes = names.filter((n, i) => names.indexOf(n) !== i);
 		must(dupes.length === 0, `duplicate tool names: ${JSON.stringify([...new Set(dupes)])}`);
@@ -272,11 +272,11 @@ try {
 
 	// ══ startup-and-auth-contract ═══════════════════════════════════════════════════
 
-	await h.check("auth: no key → exit 1 + documented stderr line, 0 bytes stdout", async () => {
+	await h.check("auth: no key → boots, says so on stderr, exits 0 on EOF, 0 bytes stdout", async () => {
 		const rec = launch(baseEnv(), { stdin: "ignore" }); // neither TENKI_API_KEY nor TENKI_AUTH_TOKEN
 		const ex = await waitExit(rec, 3000);
-		must(!ex.timedOut, "no-key launch did not exit (should fail fast)");
-		must(ex.code === 1, `no-key exit code=${ex.code} signal=${ex.signal} (want 1)`);
+		must(!ex.timedOut, "no-key launch did not exit on stdin EOF");
+		must(ex.code === 0, `no-key exit code=${ex.code} signal=${ex.signal} (want 0)`);
 		must(rec.stderr.includes(DOC_STDERR), `stderr missing documented line; got: ${JSON.stringify(rec.stderr.trim())}`);
 		must(rec.stdout.length === 0, `no-key launch wrote ${rec.stdout.length} bytes to stdout (want 0)`);
 	});

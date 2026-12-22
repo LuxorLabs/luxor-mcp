@@ -1,179 +1,125 @@
-/**
- * Volume tools — workspace-scoped persistent block storage for Tenki sandboxes.
- *
- * Volumes are durable disks that outlive any single sandbox: create one in a
- * workspace, then attach it into a running session at a mount path. All calls
- * here are control-plane (tenki.sandbox.v1.SandboxService). Method names and
- * request field shapes are ported from the live-verified n8n community node
- * (github.com/opencolin/n8n-nodes-tenki) and its endpoint research:
- *   CreateVolume · GetVolume · ListVolumes · UpdateVolume · DeleteVolume ·
- *   ResizeVolume · AttachVolume · DetachVolume
- *
- * CreateVolumeRequest is flat: { workspaceId, name, sizeBytes (int64) }.
- */
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import type { TenkiClient } from "../client.js";
-import { listQuery, ok, pathSchema, protoEnum, searchSchema, sessionIdSchema, tagsPatch, tagsSchema } from "./common.js";
+import { compact, filled, ok } from "../result.js";
+import { defineTool } from "../tool.js";
+import { afterPartialUpdate, atLeastOne, clearTagsSchema, listArgs, listQuery, newTagsSchema, page, pageArgs, pathSchema, protoEnum, protoEnums, searchSchema, sessionIdSchema, tagsPatch, workspaceIdSchema, workspaceOf } from "./common.js";
 
-/** Volume size bounds the control plane accepts: 1 MiB … 100 GiB, in bytes. */
-const MIN_VOLUME_BYTES = 1_048_576; // 1 MiB
-const MAX_VOLUME_BYTES = 107_374_182_400; // 100 GiB
+const volumeIdSchema = z.string().describe("Volume id.");
+const sizeBytesSchema = z.number().int().min(1_048_576).max(107_374_182_400).describe("1 MiB to 100 GiB.");
 
-/** Shared size-in-bytes schema for create + resize, range-checked before the call. */
-const sizeBytesSchema = z
-	.number()
-	.int()
-	.min(MIN_VOLUME_BYTES)
-	.max(MAX_VOLUME_BYTES)
-	.describe("Volume size in bytes. Must be between 1 MiB (1048576) and 100 GiB (107374182400).");
-
-export function registerVolumes(server: McpServer, client: TenkiClient): void {
-	// ── Create ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_create_volume",
-		"Create a workspace-scoped persistent volume — durable block storage that survives sandbox teardown. Defaults the workspace to the API key's first; override with workspace_id.",
-		{
-			name: z.string().describe("Human-readable name for the volume."),
-			size_bytes: sizeBytesSchema,
-			workspace_id: z.string().optional().describe("Workspace to create the volume in (defaults to the key's first workspace)."),
+export const volumeTools = [
+	defineTool({
+		name: "tenki_create_volume",
+		title: "Create Volume",
+		toolset: "volumes",
+		kind: "additive",
+		description: "Create a persistent disk that outlives sandboxes and can be attached to them.",
+		input: { name: z.string().describe("Display name."), size_bytes: sizeBytesSchema, workspace_id: workspaceIdSchema },
+		run: async (a, { client }) => ok(await client.control("CreateVolume", { ...(await workspaceOf(client, a.workspace_id)), name: a.name, sizeBytes: a.size_bytes })),
+	}),
+	defineTool({
+		name: "tenki_get_volume",
+		title: "Get Volume",
+		toolset: "volumes",
+		kind: "read",
+		description: "Get one volume's size, state and attachments.",
+		input: { volume_id: volumeIdSchema },
+		run: async (a, { client }) => ok(await client.control("GetVolume", { volumeId: a.volume_id })),
+	}),
+	defineTool({
+		name: "tenki_list_volumes",
+		title: "List Volumes",
+		toolset: "volumes",
+		kind: "read",
+		description: "List the workspace's volumes.",
+		input: {
+			search: searchSchema.describe("Match name or id."),
+			states: z.array(z.enum(["AVAILABLE", "IN_USE", "DELETING", "DELETED"])).max(16).optional().describe("Only these states."),
+			sort_by: z.enum(["NAME", "STATE", "SIZE_BYTES", "CREATED_AT"]).optional().describe("Sort field."),
+			...listArgs,
+			workspace_id: workspaceIdSchema,
+			...pageArgs,
 		},
-		async ({ name, size_bytes, workspace_id }) => {
-			const workspaceId = workspace_id ?? (await client.resolveOwner()).workspaceId;
-			return ok(
-				await client.control("CreateVolume", {
-					...(workspaceId ? { workspaceId } : {}),
-					name,
-					sizeBytes: size_bytes,
-				}),
-			);
-		},
-	);
-
-	// ── Get ───────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_get_volume",
-		"Fetch a single volume's metadata and current state by its id.",
-		{ volume_id: z.string().describe("The volume id, e.g. vol_….") },
-		async ({ volume_id }) => ok(await client.control("GetVolume", { volumeId: volume_id })),
-	);
-
-	// ── List ──────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_list_volumes",
-		"List persistent volumes in a workspace (defaults to the key's first workspace) with server-side search, state filter, sorting and optional state-count facets. Supports pagination.",
-		{
-			workspace_id: z.string().optional().describe("Workspace to list volumes from (defaults to the key's first workspace)."),
-			search: searchSchema.describe("Free-text search over volume name/id (max 256 chars)."),
-			states: z.array(z.enum(["AVAILABLE", "IN_USE", "DELETING", "DELETED"])).max(16).optional().describe("Only volumes in any of these states."),
-			sort_by: z.enum(["NAME", "STATE", "SIZE_BYTES", "CREATED_AT"]).optional().describe("Column to sort by."),
-			sort_desc: z.boolean().optional().describe("Sort descending (default ascending)."),
-			include_facets: z.boolean().optional().describe("Also return per-state counts for the same filter scope."),
-			page_size: z.number().int().min(1).max(100).optional().describe("Max volumes to return per page (max 100)."),
-			page_token: z.string().optional().describe("Page token from a previous response's nextPageToken."),
-		},
-		async ({ workspace_id, search, states, sort_by, sort_desc, include_facets, page_size, page_token }) => {
-			const owner = await client.resolveOwner();
-			const workspaceId = workspace_id ?? owner.workspaceId;
-			return ok(
-				await client.control("ListVolumes", {
-					...(workspaceId ? { workspaceId } : {}),
-					...(states && states.length ? { states: states.map((s) => protoEnum("VOLUME_STATE", s)) } : {}),
-					...(sort_by ? { sortBy: protoEnum("VOLUME_SORT_FIELD", sort_by) } : {}),
-					...listQuery(search, include_facets, sort_desc),
-					...(page_size ? { pageSize: page_size } : {}),
-					...(page_token ? { pageToken: page_token } : {}),
-				}),
-			);
-		},
-	);
-
-	// ── Update ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_update_volume",
-		"Update a volume's name and/or tags (pass at least one). To change a volume's size use tenki_resize_volume instead.",
-		{
-			volume_id: z.string().describe("The volume id to update."),
-			name: z.string().min(1).max(64).optional().describe("New human-readable name for the volume."),
-			tags: tagsSchema.describe("Replacement tag list. Pass [] (or clear_tags) to remove all tags."),
-			clear_tags: z.boolean().optional().describe("Remove all tags from the volume."),
-		},
-		async ({ volume_id, name, tags, clear_tags }) => {
-			const tagPatch = tagsPatch(tags, clear_tags);
-			if (name === undefined && !Object.keys(tagPatch).length) {
-				throw new Error("tenki_update_volume: pass name, tags, or clear_tags — nothing was sent.");
-			}
-			return ok(
-				await client.control("UpdateVolume", {
-					volumeId: volume_id,
-					...(name !== undefined ? { name } : {}),
-					...tagPatch,
-				}),
-			);
-		},
-	);
-
-	// ── Delete ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_delete_volume",
-		"Permanently delete a volume and destroy its data. Fails with VolumeInUse if the volume is still attached to a session — detach it first.",
-		{ volume_id: z.string().describe("The volume id to delete.") },
-		async ({ volume_id }) => ok(await client.control("DeleteVolume", { volumeId: volume_id })),
-	);
-
-	// ── Resize ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_resize_volume",
-		"Change a volume's size in bytes (1 MiB … 100 GiB). Only a volume that has never been attached can be resized; once attached its size is fixed (failed_precondition), so create a new volume for a different size.",
-		{
-			volume_id: z.string().describe("The volume id to resize."),
-			size_bytes: sizeBytesSchema,
-		},
-		async ({ volume_id, size_bytes }) =>
-			ok(await client.control("ResizeVolume", { volumeId: volume_id, newSizeBytes: size_bytes })),
-	);
-
-	// ── Attach ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_attach_volume",
-		"Mount a volume into a running sandbox at an absolute path. Set read_only to mount without write access.",
-		{
-			session_id: sessionIdSchema.describe("The sandbox session to attach the volume to."),
-			volume_id: z.string().describe("The volume id to attach."),
-			mount_path: pathSchema.describe("Absolute path inside the sandbox to mount at, e.g. /mnt/data."),
-			read_only: z.boolean().optional().describe("Mount the volume read-only (default false = read-write)."),
-		},
-		async ({ session_id, volume_id, mount_path, read_only }) =>
+		run: async (a, { client }) =>
 			ok(
-				// AttachVolumeRequest nests the target under a `volume` sub-message
-				// (live-verified: a flat volumeId is rejected "volume: value is required").
+				await client.control(
+					"ListVolumes",
+					compact({ ...(await workspaceOf(client, a.workspace_id)), states: protoEnums("VOLUME_STATE", a.states), sortBy: a.sort_by && protoEnum("VOLUME_SORT_FIELD", a.sort_by), ...listQuery(a), ...page(a) }),
+				),
+			),
+	}),
+	defineTool({
+		name: "tenki_update_volume",
+		title: "Update Volume",
+		toolset: "volumes",
+		kind: "destructive",
+		description: "Change a volume's name, tags or size. The size is fixed once the volume has been attached.",
+		input: {
+			volume_id: volumeIdSchema,
+			name: z.string().min(1).max(64).optional().describe("Display name."),
+			tags: newTagsSchema,
+			clear_tags: clearTagsSchema,
+			size_bytes: sizeBytesSchema.optional(),
+		},
+		gates: { clear_tags: { unlisted: true }, size_bytes: { replaces: "tenki_resize_volume" } },
+		async run(a, { client }) {
+			const patch = compact({ name: a.name, ...tagsPatch(a.tags, a.clear_tags) });
+			atLeastOne("tenki_update_volume", { ...patch, size: a.size_bytes });
+			let resp = a.size_bytes ? await client.control("ResizeVolume", { volumeId: a.volume_id, newSizeBytes: a.size_bytes }) : {};
+			if (filled(patch)) {
+				resp = await client.control("UpdateVolume", { volumeId: a.volume_id, ...patch }).catch((e) => {
+					throw afterPartialUpdate(e, a.size_bytes !== undefined, "The volume was resized; only the name and tags are unchanged.");
+				});
+			}
+			return ok(resp);
+		},
+	}),
+	defineTool({
+		name: "tenki_delete_volume",
+		title: "Delete Volume",
+		toolset: "volumes",
+		kind: "destructive",
+		description: "Permanently delete a volume and its data. Detach it first.",
+		input: { volume_id: volumeIdSchema },
+		run: async (a, { client }) => ok(await client.control("DeleteVolume", { volumeId: a.volume_id })),
+	}),
+	defineTool({
+		name: "tenki_attach_volume",
+		title: "Attach Volume",
+		toolset: "volumes",
+		kind: "additive",
+		description: "Mount a volume in a running sandbox.",
+		input: { session_id: sessionIdSchema, volume_id: volumeIdSchema, mount_path: pathSchema.describe("Absolute, e.g. /mnt/data."), read_only: z.boolean().optional().describe("Default false.") },
+		run: async (a, { client }) =>
+			ok(
 				await client.control("AttachVolume", {
-					sessionId: session_id,
-					volume: {
-						volumeId: volume_id,
-						mountPath: mount_path,
-						// proto field is `readonly` (one word); `readOnly` is an unknown field the API discards.
-						...(read_only !== undefined ? { readonly: read_only } : {}),
-					},
+					sessionId: a.session_id,
+					// proto field is `readonly` (one word); `readOnly` is discarded by the API.
+					volume: compact({ volumeId: a.volume_id, mountPath: a.mount_path, readonly: a.read_only }),
 				}),
 			),
-	);
-
-	// ── Detach ────────────────────────────────────────────────────────────────
-	server.tool(
-		"tenki_detach_volume",
-		"Unmount a volume from a sandbox session and sync it back to storage. A volume whose sync back is still pending (SYNC_PENDING) cannot be detached, even with force (failed_precondition): wait for the upload to finish or ask Tenki support to recover it. Set force to unplug an attached volume the guest cannot unmount — writes the guest has not flushed are lost.",
-		{
-			session_id: sessionIdSchema.describe("The sandbox session to detach the volume from."),
-			volume_id: z.string().describe("The volume id to detach."),
-			force: z
-				.boolean()
-				.optional()
-				.describe("Force-unplug an ATTACHED volume (default false). Unflushed guest writes are lost. Never releases a SYNC_PENDING attachment; on a host that cannot force detach yet the API returns failed_precondition."),
+	}),
+	defineTool({
+		name: "tenki_detach_volume",
+		title: "Detach Volume",
+		toolset: "volumes",
+		kind: "destructive",
+		description: "Unmount a volume from a sandbox and save it back to storage. Refused while an earlier save is still pending.",
+		input: {
+			session_id: sessionIdSchema,
+			volume_id: volumeIdSchema,
+			force: z.boolean().optional().describe("Unplug it even if the sandbox cannot unmount it; unflushed writes are lost."),
 		},
-		async ({ session_id, volume_id, force }) =>
-			ok(await client.control("DetachVolume", { sessionId: session_id, volumeId: volume_id, ...(force ? { forceDetach: true } : {}) })),
-	);
-
-}
+		run: async (a, { client }) => ok(await client.control("DetachVolume", compact({ sessionId: a.session_id, volumeId: a.volume_id, forceDetach: a.force || undefined }))),
+	}),
+	defineTool({
+		name: "tenki_resize_volume",
+		title: "Resize Volume",
+		toolset: "legacy",
+		supersededBy: "tenki_update_volume",
+		kind: "destructive",
+		description: "Use tenki_update_volume with size_bytes.",
+		input: { volume_id: volumeIdSchema, size_bytes: sizeBytesSchema },
+		run: async (a, { client }) => ok(await client.control("ResizeVolume", { volumeId: a.volume_id, newSizeBytes: a.size_bytes })),
+	}),
+];
