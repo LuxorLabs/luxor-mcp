@@ -31,6 +31,7 @@ export interface ServerOptions {
  */
 export function createServer(client: TenkiClient | null, options: ServerOptions = {}): McpServer {
 	const exposure = exposureFor(options.exposure ?? exposureFromEnv(client !== null));
+	// Unset is off; only a value that cannot be read falls back to on (exposureFromEnv warns about it).
 	const audit = parseFlag(readEnv("MCP_AUDIT") ?? "") ?? true;
 	const mcp = new McpServer(
 		{ name: "tenki", title: "Luxor Agent Cloud", version: VERSION, websiteUrl: "https://luxor.ai" },

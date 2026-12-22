@@ -11,6 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { TOOLS } from "../dist/catalog.js";
 import { settle, TenkiClient } from "../dist/client.js";
+import { exposureFromEnv } from "../dist/exposure.js";
 import { REMOVED_TOOLS } from "../dist/removed.js";
 import { createServer } from "../dist/server.js";
 import { TOOLSET_NAMES } from "../dist/tool.js";
@@ -302,6 +303,17 @@ describe("the call log", () => {
 		const log = await logged(t, setting);
 		assert.match(log, /tenki_exec args=\[session_id,command\]/);
 		assert.doesNotMatch(log, /s3cret/);
+	});
+	test("a setting that cannot be read is reported at startup, once", (t) => {
+		const saved = { ...process.env };
+		t.after(() => Object.assign(process.env, saved));
+		const error = t.mock.method(console, "error", () => {});
+		for (const [setting, reports] of [["1", 0], ["o n", 1], ["o n", 1]]) {
+			process.env.LUXOR_MCP_AUDIT = setting;
+			exposureFromEnv(true);
+			assert.equal(error.mock.callCount(), reports);
+		}
+		assert.match(error.mock.calls[0].arguments[0], /MCP_AUDIT="o n" is not a boolean, so tool calls are logged/);
 	});
 });
 

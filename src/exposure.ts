@@ -73,9 +73,11 @@ export function exposureFromEnv(credentialed: boolean): ExposureConfig {
 	const readOnly = parseFlag(rawReadOnly);
 	const disabled = new Set((readEnv("MCP_DISABLED_TOOLS") ?? "").split(/[\s,;]+/).map(canonicalName).filter(Boolean));
 	const rawToolsets = readEnv("MCP_TOOLSETS");
+	const rawAudit = readEnv("MCP_AUDIT") ?? "";
 	const unknown = [...disabled].filter((n) => !BY_NAME.has(n) && !REMOVED_TOOLS.has(n));
 	const warnings = [
 		...(readOnly === undefined ? [`MCP_READONLY=${JSON.stringify(rawReadOnly)} is not a boolean, so read-only mode is on`] : []),
+		...(parseFlag(rawAudit) === undefined ? [`MCP_AUDIT=${JSON.stringify(rawAudit)} is not a boolean, so tool calls are logged`] : []),
 		...(unknown.length ? [`MCP_DISABLED_TOOLS names no such tool: ${unknown.join(", ")}`] : []),
 	].join("; ");
 	if (warnings && warnings !== warned) console.error(`luxor-mcp: ${warnings}`);
