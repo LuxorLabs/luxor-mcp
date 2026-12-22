@@ -75,7 +75,7 @@ function findIdBySlug(resp, slug) {
 	return id;
 }
 
-/** Best-effort preview id straight out of a CreatePreviewUrl response. */
+/** Best-effort preview id straight out of a ExposePort response. */
 function extractPreviewId(resp) {
 	return (
 		resp?.previewUrl?.id ??
@@ -122,7 +122,11 @@ async function bootSandbox(args) {
 // Restore/cleanup bookkeeping (belt-and-suspenders; the finally block re-applies).
 let inboundSid; // shared allow_inbound sandbox reused by ssh + preview checks
 const previewsToClean = []; // { slug, id? } — deleted in finally if the lifecycle didn't
-const portsToClean = []; // { session_id, port } — unexposed in finally if left exposed
+const portsToClean = []; // { session_id, port }: their URLs are deleted in finally if left behind
+async function deletePortUrls({ session_id, port }) {
+	const { previewUrls = [] } = await h.call("tenki_list_preview_urls", { session_id });
+	for (const u of previewUrls.filter((u) => u.port === port)) await h.call("tenki_delete_preview_url", { preview_url_id: u.id });
+}
 const findings = [];
 
 try {
@@ -194,10 +198,10 @@ try {
 
 		await h.call("tenki_expose_port", { session_id: inboundSid, port });
 		portsToClean.push({ session_id: inboundSid, port });
-		const exposed = await h.call("tenki_list_exposed_ports", { session_id: inboundSid });
-		if (!JSON.stringify(exposed).includes(String(port))) throw new Error(`port ${port} missing from list_exposed_ports`);
+		const exposed = await h.call("tenki_list_preview_urls", { session_id: inboundSid });
+		if (!JSON.stringify(exposed).includes(String(port))) throw new Error(`port ${port} missing from list_preview_urls`);
 
-		const created = await h.call("tenki_create_preview_url", { session_id: inboundSid, port, slug });
+		const created = await h.call("tenki_expose_port", { session_id: inboundSid, port, slug });
 		previewsToClean.push({ slug }); // track by slug BEFORE resolving id, so a leak can't escape cleanup
 		if (!/http|url/i.test(JSON.stringify(created))) throw new Error(`no url/http in create response: ${JSON.stringify(created).slice(0, 150)}`);
 
@@ -220,19 +224,19 @@ try {
 		if (JSON.stringify(listB).includes(String(pid))) throw new Error("preview URL still present after delete");
 		previewsToClean.length = 0; // successfully deleted
 
-		await h.call("tenki_unexpose_port", { session_id: inboundSid, port });
+		await deletePortUrls({ session_id: inboundSid, port });
 		portsToClean.length = 0; // successfully unexposed
 	});
 
 	// ── preview guardrails ───────────────────────────────────────────────────────────
 	await h.check("previews: invalid slug rejected pre-network (zod)", async () => {
 		if (!inboundSid) throw new Error("no inbound sandbox (create step failed)");
-		await h.expectError("tenki_create_preview_url", { session_id: inboundSid, port: 8083, slug: "ab" }); // too short
-		await h.expectError("tenki_create_preview_url", { session_id: inboundSid, port: 8083, slug: "Has Space" }); // bad chars
+		await h.expectError("tenki_expose_port", { session_id: inboundSid, port: 8083, slug: "ab" }); // too short
+		await h.expectError("tenki_expose_port", { session_id: inboundSid, port: 8083, slug: "Has Space" }); // bad chars
 	});
 
 	// The tool description says a preview URL needs allow_inbound. Whether that's
-	// ENFORCED is the server's call — tenki-mcp just forwards CreatePreviewUrl. Probe it:
+	// ENFORCED is the server's call — tenki-mcp just forwards ExposePort. Probe it:
 	// a clean rejection proves the guardrail; a success is an upstream API-gap finding
 	// (not a client bug). Either way the tool must not crash and must leave no leaked URL.
 	await h.check("previews: create_preview_url on a NON-inbound sandbox (guardrail probe)", async () => {
@@ -240,7 +244,7 @@ try {
 		const slug = `admni-${rand()}`;
 		let res;
 		try {
-			res = await h.call("tenki_create_preview_url", { session_id: noInb, port: 8081, slug });
+			res = await h.call("tenki_expose_port", { session_id: noInb, port: 8081, slug });
 		} catch {
 			return; // guardrail enforced server-side — the ideal outcome
 		}
@@ -257,7 +261,7 @@ try {
 			reclaimed = !after || !JSON.stringify(after).includes(String(id));
 		}
 		findings.push(
-			`API GAP (Tenki, not tenki-mcp): CreatePreviewUrl succeeded on a sandbox created WITHOUT allow_inbound — the 'inbound required' precondition stated in the tenki_create_preview_url description is not enforced at URL-creation time. The URL was reclaimed (deleted=${reclaimed}). Consider softening that description or noting inbound is enforced only for live traffic.`,
+			`API GAP (Tenki, not tenki-mcp): ExposePort succeeded on a sandbox created WITHOUT allow_inbound — the 'inbound required' precondition stated in the tenki_expose_port description is not enforced at URL-creation time. The URL was reclaimed (deleted=${reclaimed}). Consider softening that description or noting inbound is enforced only for live traffic.`,
 		);
 		// tenki-mcp behaved correctly (forwarded, returned a URL, get/delete worked): this
 		// is an upstream API-behavior observation, not a client failure — unless the URL
@@ -282,7 +286,7 @@ try {
 	}
 	// 2) Unexpose any still-exposed port (also torn down when the sandbox terminates).
 	for (const p of portsToClean) {
-		await h.call("tenki_unexpose_port", { session_id: p.session_id, port: p.port }).catch(() => {});
+		await deletePortUrls(p).catch(() => {});
 	}
 	// 3) Terminate every tracked sandbox.
 	await h.cleanup();

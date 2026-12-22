@@ -17,7 +17,7 @@ try {
 	// ── identity ────────────────────────────────────────────────────────────────
 	await h.check("identity: whoami", async () => {
 		const r = await h.call("tenki_whoami");
-		if (r.ownerType !== "USER") throw new Error(`unexpected: ${JSON.stringify(r).slice(0, 80)}`);
+		if (!r.ownerId || !r.workspaces?.length) throw new Error(`unexpected: ${JSON.stringify(r).slice(0, 80)}`);
 	});
 
 	// ── sandbox lifecycle ─────────────────────────────────────────────────────────
@@ -39,10 +39,10 @@ try {
 
 	// ── sessions admin ─────────────────────────────────────────────────────────────
 	await h.check("sessions-admin: extend → update → report → list workspace", async () => {
-		await h.call("tenki_extend_sandbox", { session_id: mainSid, additional_duration_seconds: 60 });
+		await h.call("tenki_update_sandbox", { session_id: mainSid, additional_duration_seconds: 60 });
 		await h.call("tenki_update_sandbox", { session_id: mainSid, name: "cov-main-2" });
 		await h.call("tenki_update_sandbox", { session_id: mainSid, max_duration_seconds: 900 }); // implies sticky=false
-		await h.call("tenki_get_sandbox_metrics", { session_id: mainSid });
+		await h.call("tenki_get_sandbox", { session_id: mainSid, metrics_window_seconds: 300 });
 		await h.call("tenki_report_sandbox_activity", { session_id: mainSid });
 		await h.call("tenki_list_workspace_sandboxes", { page_size: 5 });
 	});
@@ -82,12 +82,16 @@ try {
 	});
 
 	// ── ports / previews (control plane; needs allow_inbound) ────────────────────────
-	await h.check("previews: expose → create_preview_url → list → unexpose", async () => {
+	await h.check("previews: expose → expose with a slug → list → delete", async () => {
 		await h.call("tenki_expose_port", { session_id: net.sessionId, port: 8080 });
-		const p = await h.call("tenki_create_preview_url", { session_id: net.sessionId, port: 8080, slug: "cov-preview" });
-		if (!JSON.stringify(p).match(/http|url/i)) throw new Error(`no url in preview response`);
-		await h.call("tenki_list_preview_urls", { session_id: net.sessionId });
-		await h.call("tenki_unexpose_port", { session_id: net.sessionId, port: 8080 });
+		const slug = `cov-${Date.now().toString(36)}`;
+		const p = await h.call("tenki_expose_port", { session_id: net.sessionId, port: 8080, slug });
+		if (!JSON.stringify(p).includes(slug)) throw new Error("the response has no URL with the slug");
+		const { previewUrls } = await h.call("tenki_list_preview_urls", { session_id: net.sessionId });
+		if (!previewUrls.some((u) => u.slug === slug)) throw new Error("the slug is not listed");
+		for (const u of previewUrls) await h.call("tenki_delete_preview_url", { preview_url_id: u.id });
+		const left = await h.call("tenki_list_preview_urls", { session_id: net.sessionId });
+		if (left.previewUrls?.length) throw new Error("URLs remain after deleting them all");
 	});
 
 	// ── artifacts (signed URLs). the upload endpoint may return 501 where unavailable. ─
@@ -109,7 +113,7 @@ try {
 		h.track("snapshot", snapId);
 		await h.call("tenki_get_snapshot", { snapshot_id: snapId });
 		await h.call("tenki_list_snapshots", { page_size: 5 });
-		await h.call("tenki_list_session_snapshots", { session_id: mainSid });
+		await h.call("tenki_list_snapshots", { session_id: mainSid });
 		await h.call("tenki_delete_snapshot", { snapshot_id: snapId });
 		h.resources.snapshot = h.resources.snapshot.filter((x) => x !== snapId);
 	});
@@ -121,7 +125,7 @@ try {
 		h.track("volume", volId);
 		await h.call("tenki_get_volume", { volume_id: volId });
 		await h.call("tenki_update_volume", { volume_id: volId, name: "cov-vol-2" });
-		await h.call("tenki_resize_volume", { volume_id: volId, size_bytes: 2_097_152 });
+		await h.call("tenki_update_volume", { volume_id: volId, size_bytes: 2_097_152 });
 		await h.call("tenki_delete_volume", { volume_id: volId });
 		h.resources.volume = h.resources.volume.filter((x) => x !== volId);
 	});

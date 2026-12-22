@@ -123,8 +123,9 @@ try {
 			throw new Error(`RED exited ${red.exitCode} but the failure signature is missing: stderr=${JSON.stringify(red.stderr)}`);
 		}
 
-		// Fix the bug (a+b), then re-run the SAME test → GREEN.
-		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return a + b\n" });
+		// Fix the bug, then re-run the SAME test → GREEN. The fix changes the file's length: Python reuses bytecode
+		// when size and whole-second mtime match, and these calls can land in the same second.
+		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return sum((a, b))\n" });
 		const green = await h.call("tenki_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
 		if (Number(green.exitCode) !== 0) throw new Error(`expected GREEN (exit 0); got exit ${green.exitCode}. stderr=${JSON.stringify(green.stderr)} captureError=${green.captureError ?? "-"}`);
 		if (!green.captureError && !String(green.stdout).includes("PASS")) {
@@ -238,8 +239,8 @@ try {
 		const st = String((gb.build ?? gb).state ?? "");
 		if (!st) throw new Error(`get_template_build returned no state: ${JSON.stringify(gb).slice(0, 200)}`);
 
-		const la = await h.call("tenki_list_active_template_builds", { template_id: tmplId });
-		if (!JSON.stringify(la).includes(buildId)) throw new Error(`build ${buildId} not present in list_active_template_builds`);
+		const la = await h.call("tenki_list_template_builds", { template_id: tmplId, active_only: true });
+		if (!JSON.stringify(la).includes(buildId)) throw new Error(`build ${buildId} not present in the active builds`);
 	});
 
 	// ── Journey 4b: boot from the built image (bounded ~90s; incomplete = SKIP) ──

@@ -14,22 +14,22 @@ npm run build          # tsc → dist/
 
 There are two tiers:
 
-- **Offline suites — no token, run in CI.** These prove the server boots, advertises a
-  well-formed 85-tool surface, validates args pre-network, and enforces the security
-  controls. They make zero network calls.
+- **Offline suites: no token, run in CI.** They start the server against a local stand-in for
+  the API (`test/fake-api.mjs`) that records every request and runs commands in a real shell.
 
   ```bash
-  npm test               # offline suite (test/offline.test.mjs); builds first
-  node test/http-input.test.mjs      # HTTP body-limit regression
-  node test/security.test.mjs        # annotations / read-only mode / denylist
+  npm test                           # everything offline; builds first
+  node --test test/surface.test.mjs  # what tools/list offers in every mode, and what each tool does
+  node --test test/exec.test.mjs     # command output, under every shell on this machine
+  node --test test/http.test.mjs     # the hosted transport
   node scripts/parity-audit.mjs      # every API method has a tool
   ```
 
-- **Live suites — need a real Tenki token.** These drive the actual MCP protocol against
-  `api.luxor.ai`. Set `LUXOR_API_KEY` (or `LUXOR_AUTH_TOKEN`) first.
+- **Live suites — need a real Luxor token.** These drive the actual MCP protocol against
+  `api.luxor.ai`.
 
   ```bash
-  TENKI_API_KEY=tk_... npm run test:all
+  TENKI_API_KEY=lx_... npm run test:all
   ```
 
 CI (`.github/workflows/ci.yml`) runs build + parity + the offline suites on Node 22 and 24.
@@ -37,11 +37,16 @@ It requires **no secrets** — the live suites are local-only by design.
 
 ## Adding a tool
 
-Tools live in `src/tools/<domain>.ts`; each module exports a `register<Domain>(server, client)`
-that calls `server.tool(name, description, zodShape, handler)`. Add new modules to the
-`modules` array in `src/server.ts`. The parity audit will fail the build if an API method
-has no tool. The expected tool count is asserted in the offline suites — update those if you
-add or remove a tool.
+A tool is a `defineTool({...})` entry in `src/tools/<domain>.ts`: name, toolset, kind, description,
+arguments and `run`. Read-only mode, toolsets, the denylist, annotations and validation follow from
+that, so a tool never checks them itself. `test/surface.test.mjs` picks it up without changes and
+holds it to the limits:
+
+- Put it in `core` only if most tasks need it. The default list stays under 25 tools and 6,000 tokens.
+- Prefer an argument on an existing tool over a new tool for the same object.
+- Description under 250 characters, naming only tools that are listed whenever this one is.
+- Every argument has a description. No secrets as arguments: mark one `unlisted` if it must be accepted.
+- `kind: "read"` only if it changes nothing and costs nothing.
 
 ## Security
 

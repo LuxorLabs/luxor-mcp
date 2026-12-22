@@ -1,4 +1,4 @@
-import { publicValue } from "../dist/tools/common.js";
+import { publicValue } from "../dist/result.js";
 
 const source = {
 	registryRef: "workspace/template:latest",

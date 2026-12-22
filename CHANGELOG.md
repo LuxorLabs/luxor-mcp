@@ -2,6 +2,63 @@
 
 All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). This project follows semantic versioning.
 
+## [0.5.0] - 2026-12-22
+
+Ten tools that had become an argument of another one are gone; every other tool and argument of 0.4 still works by name. What changes is what is listed and what results look like.
+
+**Smaller**
+
+- 23 tools are listed by default instead of 82, for about 4,600 tokens of definitions instead of 23,300. `LUXOR_MCP_TOOLSETS` or `?toolsets=` on the server URL adds `files`, `git`, `previews`, `snapshots`, `volumes`, `templates`, `network`, `ssh`, `admin`, or `all`.
+- `tenki_list_workspace_sandboxes` and `tenki_list_workspace_snapshots` are no longer listed: use `scope: workspace` on `tenki_list_sandboxes` and `tenki_list_snapshots`. They still work by name for now.
+- Results are compact JSON without fields that repeat the request or only matter inside the platform. Lists return short rows; pass `verbose` for every field. `tenki_exec` and `tenki_run_code` no longer return `command`, `args`, `language` or `sessionId`.
+
+**Removed**
+
+Calling one of these returns what to use instead. Disabling one with `LUXOR_MCP_DISABLED_TOOLS` still disables the argument that replaced it.
+
+| Removed                             | Use                                                       |
+| ----------------------------------- | --------------------------------------------------------- |
+| `tenki_get_sandbox_metrics`         | `tenki_get_sandbox` with `metrics_window_seconds`         |
+| `tenki_extend_sandbox`              | `tenki_update_sandbox` with `additional_duration_seconds` |
+| `tenki_terminate_sandboxes`         | `tenki_terminate_sandbox` with `session_ids`              |
+| `tenki_create_preview_url`          | `tenki_expose_port` with `slug`                           |
+| `tenki_list_exposed_ports`          | `tenki_list_preview_urls` with `session_id`               |
+| `tenki_unexpose_port`               | `tenki_delete_preview_url`                                |
+| `tenki_list_session_snapshots`      | `tenki_list_snapshots` with `session_id`                  |
+| `tenki_list_dangling_snapshots`     | `tenki_list_snapshots` with `scope: dangling`             |
+| `tenki_resize_volume`               | `tenki_update_volume` with `size_bytes`                   |
+| `tenki_list_active_template_builds` | `tenki_list_template_builds` with `active_only`           |
+
+**Faster**
+
+- `tenki_exec` waits for one request instead of three or more. Output is compressed, so long output adds little.
+- Commands and file calls share one connection per sandbox, opened while the sandbox starts.
+- `tenki_run_code` no longer waits for its sandbox to be destroyed.
+
+**Commands and output**
+
+- `tenki_exec` accepts a shell command line in `command`, plus `cwd` and `env`.
+- A command that runs into `timeout_seconds` returns `timedOut: true`, exit code 124 and the output so far.
+- Long output keeps its head and tail, and says where the full output is.
+- If the connection is lost halfway, the error says the command may have run. A command is never sent twice.
+- Commands appear in Luxor's audit log, with recognizable secrets removed. Pass secrets in `env`.
+- Output is captured from container images whose working directory is not `/home/tenki`, and no files are left behind there.
+
+**Safer**
+
+- Unknown arguments are refused before anything is sent, naming the closest valid one. They were ignored.
+- `?read_only=true` makes one connection read-only. An unclear value of it, or of `LUXOR_MCP_READONLY`, never leaves the server writable: `LUXOR_MCP_READONLY=yes` used to.
+- `LUXOR_MCP_DISABLED_TOOLS` also refuses the arguments and older tools that do a disabled tool's job.
+- The audit log includes each call's outcome, duration, size and an opaque caller id.
+
+**Hosted server**
+
+- Stateless: clients survive restarts, any replica can answer, and abandoned connections no longer lock out new ones.
+- Disconnecting or cancelling stops a running `tenki_exec` or `tenki_run_code`.
+- A login that cannot be checked, because Identity is unavailable or refuses the server's own service token, returns 503, not a login prompt.
+- Calls that run longer than their 60-second API credential continue with a fresh one.
+- One user can have 32 calls running at once.
+
 ## [0.4.4] - 2026-11-17
 
 - Environment variables now use the `LUXOR_` prefix (for example `LUXOR_API_KEY`). `LUXORAI_*` variables are no longer read; `TENKI_*` still works as a fallback. `LUXOR_API_KEY` is only used when it starts with `lx_` or `tk_`.

@@ -98,7 +98,7 @@ try {
 	check("authorized client connects over Streamable HTTP", true);
 
 	const { tools } = await client.listTools();
-	check("tools/list over HTTP → 82 tools", tools.length === 82, `${tools.length}`);
+	check("tools/list over HTTP lists tenki_exec", tools.some((t) => t.name === "tenki_exec"), `${tools.length}`);
 
 	const res = await client.callTool({ name: "tenki_whoami", arguments: {} });
 	const j = JSON.parse(res.content?.find((c) => c.type === "text")?.text ?? "{}");

@@ -153,12 +153,13 @@ try {
 	check("update_volume: tags [] → clearTags:true", last("UpdateVolume")?.clearTags === true && !("tags" in last("UpdateVolume")));
 
 	// GetSessionMetrics: window as Duration string
-	await call("tenki_get_sandbox_metrics", { session_id: SID, window_seconds: 300 });
-	check("get_sandbox_metrics: window_seconds → window '300s'", last("GetSessionMetrics")?.window === "300s" && last("GetSessionMetrics")?.sessionId === SID);
+	await call("tenki_get_sandbox", { session_id: SID, metrics_window_seconds: 300 });
+	check("get_sandbox: metrics_window_seconds → window '300s'", last("GetSessionMetrics")?.window === "300s" && last("GetSessionMetrics")?.sessionId === SID);
 
 	// Mkdir (data plane is unreachable here, so only check the call fails cleanly, not the body)
 
 	// CreateSession: explicit false flags, waitReady, egress, volumes.readonly, warnings surfaced
+	const polls = (seen.get("GetSession") ?? []).length;
 	const cr = await call("tenki_create_sandbox", {
 		allow_inbound: false,
 		allow_outbound: true,
@@ -178,7 +179,7 @@ try {
 	check("create_sandbox: waitReady:true asks the server to hold until RUNNING", b?.waitReady === true);
 	check("create_sandbox: workspaceId resolved from WhoAmI", b?.workspaceId === WS);
 	check("create_sandbox: API warnings surfaced in the result", /MAX_DURATION_CAPPED/.test(text(cr)), text(cr).slice(0, 200));
-	check("create_sandbox: no GetSession poll when the server returned RUNNING", (seen.get("GetSession") ?? []).length === 2);
+	check("create_sandbox: no GetSession poll when the server returned RUNNING", (seen.get("GetSession") ?? []).length === polls);
 
 	// Server-side list search / state filters / sort / facets (tenki-app #5747) use proto enum names
 	{
@@ -246,8 +247,8 @@ try {
 		check("update_sandbox: no fields → rejected, nothing sent", r2.isError === true && /at least one field/.test(text(r2)) && (seen.get("UpdateSession") ?? []).length === before, text(r2).slice(0, 120));
 		const r3 = await call("tenki_update_snapshot", { snapshot_id: SNAP });
 		check("update_snapshot: no fields → rejected", r3.isError === true && /at least one field/.test(text(r3)));
-		const r4 = await call("tenki_get_sandbox_metrics", { session_id: SID, window_seconds: 30 });
-		check("get_sandbox_metrics: window under 60s rejected pre-network", r4.isError === true && /60/.test(text(r4)));
+		const r4 = await call("tenki_get_sandbox", { session_id: SID, metrics_window_seconds: 30 });
+		check("get_sandbox: metrics window under 60s rejected pre-network", r4.isError === true && /60/.test(text(r4)));
 	}
 
 	// Template build history / delete: templateId and buildId on the wire
