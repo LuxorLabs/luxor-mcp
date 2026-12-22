@@ -98,7 +98,7 @@ function allowedRedirect(from: string, res: Response): string | undefined {
 	const location = res.headers.get("location");
 	if ((res.status !== 307 && res.status !== 308) || !location || !URL.canParse(location, from)) return undefined;
 	const [source, target] = [new URL(from), new URL(location, from)];
-	const upgraded = source.protocol === "http:" && target.protocol === "https:" && source.hostname === target.hostname;
+	const upgraded = source.protocol === "http:" && target.protocol === "https:" && source.host === target.host;
 	return target.origin === source.origin || upgraded ? target.href : undefined;
 }
 

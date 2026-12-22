@@ -454,6 +454,21 @@ for (const token of ["ory_st_secret", "lx_secret"]) {
 	stop(srv);
 }
 {
+	const { fetch } = globalThis;
+	const upgrade = async (from, to) => {
+		const asked = [];
+		globalThis.fetch = async (url) => (asked.push(String(url)), asked.length === 1 ? new Response(null, { status: 308, headers: { location: to } }) : Response.json({ ok: true }));
+		await new TenkiClient("lx_test", from).control("GetSession", {}).catch(() => {});
+		return asked.length === 2;
+	};
+	try {
+		check("http may upgrade to https on the default ports", await upgrade("http://api.test", "https://api.test/x"));
+		check("an https redirect to another port is refused", !(await upgrade("http://api.test", "https://api.test:9999/x")) && !(await upgrade("http://api.test:8080", "https://api.test/x")));
+	} finally {
+		globalThis.fetch = fetch;
+	}
+}
+{
 	let calls = 0;
 	const { srv, url } = await startStub((req, res) => (calls++, res.writeHead(307, { location: req.url }).end()));
 	const msg = await new TenkiClient("lx_test", url).control("GetSession", {}).then(() => "", (e) => e.message);
