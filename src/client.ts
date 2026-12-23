@@ -93,6 +93,15 @@ async function textUpTo(res: Response, max: number, what: string): Promise<strin
 	return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Where a redirected call may go: the same origin, or its https version. Anywhere else would be handed the credential and the request. */
+function allowedRedirect(from: string, res: Response): string | undefined {
+	const location = res.headers.get("location");
+	if ((res.status !== 307 && res.status !== 308) || !location || !URL.canParse(location, from)) return undefined;
+	const [source, target] = [new URL(from), new URL(location, from)];
+	const upgraded = source.protocol === "http:" && target.protocol === "https:" && source.host === target.host;
+	return target.origin === source.origin || upgraded ? target.href : undefined;
+}
+
 const DEFAULT_SLOW_TIMEOUT_MS = 600_000;
 
 // Session-credential cache lifetime handling: a credential whose expiry the API
@@ -239,7 +248,13 @@ export class TenkiClient {
 	): Promise<{ ok: boolean; status: number; headers: Headers; text: string }> {
 		const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
 		try {
-			const res = await fetch(url, { ...init, signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout });
+			const request: RequestInit = { ...init, redirect: "manual", signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout };
+			let res = await fetch(url, request);
+			const next = allowedRedirect(url, res);
+			if (next) {
+				await res.body?.cancel();
+				res = await fetch(next, request);
+			}
 			const text = maxBodyBytes === undefined ? await res.text() : await textUpTo(res, maxBodyBytes, what);
 			return { ok: res.ok, status: res.status, headers: res.headers, text };
 		} catch (e) {
@@ -343,7 +358,8 @@ export class TenkiClient {
 					continue;
 				}
 			}
-			const msg = (parsed?.message as string) || res.text || `HTTP ${res.status}`;
+			const redirected = res.status >= 300 && res.status < 400 && "the API endpoint redirects somewhere this server does not follow; check LUXOR_API_ENDPOINT";
+			const msg = redirected || (parsed?.message as string) || res.text || `HTTP ${res.status}`;
 			// Connect error details (type, value, optional protojson `debug`) carry partial results, e.g. a failed fork's snapshot.
 			throw new ApiError(`${method} failed (${res.status}${code ? ` ${code}` : ""}): ${msg}`, res.status, code, details);
 		}

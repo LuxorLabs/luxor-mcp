@@ -97,7 +97,8 @@ async function exchange(url: string, init: RequestInit): Promise<JsonRecord | nu
 	let status = 0;
 	let body: JsonRecord | undefined;
 	try {
-		const response = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+		// A followed redirect would hand the service token and the login to wherever it points.
+		const response = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 		status = response.status;
 		body = JSON.parse((await response.text()) || "{}") as JsonRecord;
 	} catch {
@@ -140,7 +141,11 @@ export class OAuthTokenVerifier {
 		return async () => {
 			if ((current.delegationExpiresAt ?? 0) - DELEGATION_MARGIN_MS > Date.now()) return current.apiDelegationToken;
 			this.cache.delete(current.tokenDigest);
-			const renewed = await this.verify(token);
+			const renewed = await this.verify(token).catch((e: unknown) => {
+				if (!(e instanceof IdentityUnavailable)) throw e;
+				console.error(`luxor-mcp: ${e.message}`);
+				throw new Error("The login behind this connection could not be checked right now, so the call stopped. Earlier steps may have taken effect; check before repeating it.");
+			});
 			if (!renewed || authorizationBinding(renewed) !== binding) throw new Error("The login behind this connection is no longer valid. Reconnect the server.");
 			current = renewed;
 			return current.apiDelegationToken;

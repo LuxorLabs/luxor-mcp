@@ -415,5 +415,66 @@ const stop = (srv) => { srv.closeAllConnections?.(); srv.close(); };
 	}
 }
 
+// The session certificate stays with the endpoint the API named
+for (const status of [302, 307, 308]) {
+	let reached = 0;
+	const other = await startStub((req, res) => (reached++, json(res, 200, {})));
+	const { srv, url } = await startStub((req, res) => {
+		if (req.url.endsWith("/CreateSessionCredential")) return json(res, 200, { credential: { credential: "cert" }, dataPlaneEndpoint: `http://${req.headers.host}` });
+		res.writeHead(status, { location: other.url.replace("127.0.0.1", "localhost") }).end();
+	});
+	const msg = await new TenkiClient("tk_test", url).data("s1", "WriteFile", {}).then(() => "", (e) => e.message);
+	check(`a ${status} from a sandbox endpoint is an error, not followed`, reached === 0 && msg.includes(String(status)), `reached=${reached} msg=${msg}`);
+	stop(srv);
+	stop(other.srv);
+}
+
+// Credentials that fetch would forward, and request bodies, stay with the configured API
+for (const token of ["ory_st_secret", "lx_secret"]) {
+	let reached = 0;
+	const other = await startStub((req, res) => (reached++, json(res, 200, {})));
+	const { srv, url } = await startStub((req, res) => res.writeHead(307, { location: other.url }).end("elsewhere"));
+	const msg = await new TenkiClient(token, url).control("CreateSession", { env: { A: "secret" } }).then(() => "", (e) => e.message);
+	check(`a redirect to another origin is refused (${token.slice(0, 3)})`, reached === 0 && /LUXOR_API_ENDPOINT/.test(msg) && !msg.includes(other.url), `reached=${reached} msg=${msg}`);
+	stop(srv);
+	stop(other.srv);
+}
+{
+	const seen = [];
+	const { srv, url } = await startStub((req, res) => {
+		let raw = "";
+		req.on("data", (c) => (raw += c)).on("end", () => {
+			seen.push(`${req.method} ${req.url} ${req.headers.authorization} ${raw}`);
+			if (!req.url.startsWith("/v2/")) return res.writeHead(308, { location: `/v2${req.url}` }).end();
+			json(res, 200, { ok: true });
+		});
+	});
+	const out = await new TenkiClient("lx_test", url).control("CreateSession", { name: "x" });
+	check("a redirect within the API is followed once, with method and body", out.ok === true && seen.length === 2 && /^POST \/v2\/.*Bearer lx_test \{"name":"x"\}$/.test(seen[1]), seen.join(" | "));
+	stop(srv);
+}
+{
+	const { fetch } = globalThis;
+	const upgrade = async (from, to) => {
+		const asked = [];
+		globalThis.fetch = async (url) => (asked.push(String(url)), asked.length === 1 ? new Response(null, { status: 308, headers: { location: to } }) : Response.json({ ok: true }));
+		await new TenkiClient("lx_test", from).control("GetSession", {}).catch(() => {});
+		return asked.length === 2;
+	};
+	try {
+		check("http may upgrade to https on the default ports", await upgrade("http://api.test", "https://api.test/x"));
+		check("an https redirect to another port is refused", !(await upgrade("http://api.test", "https://api.test:9999/x")) && !(await upgrade("http://api.test:8080", "https://api.test/x")));
+	} finally {
+		globalThis.fetch = fetch;
+	}
+}
+{
+	let calls = 0;
+	const { srv, url } = await startStub((req, res) => (calls++, res.writeHead(307, { location: req.url }).end()));
+	const msg = await new TenkiClient("lx_test", url).control("GetSession", {}).then(() => "", (e) => e.message);
+	check("a redirect loop ends after one hop", calls === 2 && /307/.test(msg), `calls=${calls} msg=${msg}`);
+	stop(srv);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

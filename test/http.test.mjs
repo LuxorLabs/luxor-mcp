@@ -175,7 +175,7 @@ describe("cancellation", () => {
 });
 
 describe("OAuth", () => {
-	let identity, mode, exchanges, ttl, checking, checked;
+	let identity, mode, exchanges, ttl, checking, checked, elsewhere;
 	const callers = { "token-a": "user-a", "token-b": "user-b" };
 	const clientIds = {};
 	const jwt = (sub, exp) => `h.${Buffer.from(JSON.stringify({ sub, exp, n: exchanges })).toString("base64url")}.s`;
@@ -194,6 +194,7 @@ describe("OAuth", () => {
 			if (mode === "service token without access") return reply(403, { code: "permission_denied", message: "service token not authorized for this procedure" });
 			if (mode === "proxy 403") return res.writeHead(403).end("<html>forbidden</html>");
 			if (mode === "empty 401") return res.writeHead(401).end();
+			if (mode === "redirect") return res.writeHead(307, { Location: elsewhere }).end();
 			if (mode === "incomplete") return reply(200, {});
 			const user = callers[accessToken];
 			if (!user || mode === "revoked") return reply(401, { code: "unauthenticated", message: "no" });
@@ -233,6 +234,21 @@ describe("OAuth", () => {
 			assert.ok(out.headers.get("retry-after"));
 		}
 	});
+	test("the exchange never follows a redirect", async () => {
+		let reached = 0;
+		const other = http.createServer((req, res) => (reached++, req.resume(), res.end("{}"))).listen(0, "127.0.0.1");
+		await once(other, "listening");
+		try {
+			elsewhere = `http://localhost:${other.address().port}/`;
+			const url = await serve(null);
+			mode = "redirect";
+			assert.equal((await post(url, rpc("tools/list"), as("token-a"))).status, 503);
+			assert.equal(reached, 0);
+		} finally {
+			other.closeAllConnections();
+			other.close();
+		}
+	});
 	test("concurrent requests with one token share one exchange", async () => {
 		const url = await serve(null);
 		await Promise.all(Array.from({ length: 10 }, () => post(url, rpc("tools/list"), as("token-a")).then((r) => r.text())));
@@ -263,6 +279,21 @@ describe("OAuth", () => {
 		const url = await serve(null);
 		assert.match(await (await post(url, rpc("tools/call", { name: "tenki_create_sandbox", arguments: {} }), as("token-a"))).text(), /isError\\?":true|no longer valid/);
 		assert.equal(api.of("GetSession").length, 0);
+	});
+	test("an identity outage during a call stops it without internal details", async () => {
+		const url = await serve(null);
+		for (const outage of ["down", "bad service token", "proxy 403"]) {
+			[mode, ttl] = ["up", 1];
+			api.calls.length = 0;
+			const token = `outage-${outage}`;
+			callers[token] = "user-a";
+			api.handlers.CreateSession = () => ((mode = outage), { session: { id: SID, state: "SESSION_STATE_CREATING" } });
+			const body = await (await post(url, rpc("tools/call", { name: "tenki_create_sandbox", arguments: {} }), as(token))).text();
+			assert.match(body, /could not be checked right now/, outage);
+			assert.doesNotMatch(body, /identity service|service token|HTTP \d/i, outage);
+			assert.equal(api.of("CreateSession").length, 1);
+			assert.equal(api.of("GetSession").length, 0);
+		}
 	});
 	test("one caller cannot cancel another's call, or use up its slots", async () => {
 		api.handlers.Run = () => sleep(3000, { exitCode: 0 }, { ref: false });
