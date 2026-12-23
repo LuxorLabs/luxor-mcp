@@ -93,6 +93,85 @@ function stringArray(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+const REFUSAL_REASONS = new Set(["SERVICE_TOKEN_REJECTED", "MCP_LOGIN_REJECTED"]);
+const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function decodeBase64(value: string): Uint8Array | undefined {
+	if (value.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return undefined;
+	if (value.endsWith("=") && value.length % 4 !== 0) return undefined;
+	const bytes = Buffer.from(value, "base64");
+	const canonical = bytes.toString("base64");
+	return (value.endsWith("=") ? canonical === value : canonical.replace(/=+$/, "") === value) ? bytes : undefined;
+}
+
+function readVarint(bytes: Uint8Array, offset: number): [bigint, number] | undefined {
+	let value = 0n;
+	for (let shift = 0n; shift < 64n; shift += 7n) {
+		if (offset >= bytes.length) return undefined;
+		const byte = bytes[offset++]!;
+		if (shift === 63n && byte > 1) return undefined;
+		value |= BigInt(byte & 0x7f) << shift;
+		if ((byte & 0x80) === 0) return [value, offset];
+	}
+	return undefined;
+}
+
+/** Field 1 (`reason`) of a base64-encoded `google.rpc.ErrorInfo` protobuf, or undefined if absent or malformed. */
+function errorInfoReason(value: string): string | undefined {
+	const bytes = decodeBase64(value);
+	if (!bytes) return undefined;
+	let offset = 0;
+	let reason: string | undefined;
+	while (offset < bytes.length) {
+		const tagRead = readVarint(bytes, offset);
+		if (!tagRead) return undefined;
+		const [tag, afterTag] = tagRead;
+		offset = afterTag;
+		const field = tag >> 3n;
+		const wire = Number(tag & 7n);
+		if (field < 1n || field > 0x1fffffffn) return undefined;
+		if (wire === 0) {
+			if (field === 1n) return undefined;
+			const val = readVarint(bytes, offset);
+			if (!val) return undefined;
+			offset = val[1];
+		} else if (wire === 1) {
+			if (field === 1n || offset + 8 > bytes.length) return undefined;
+			offset += 8;
+		} else if (wire === 2) {
+			const lenRead = readVarint(bytes, offset);
+			if (!lenRead) return undefined;
+			const [len, start] = lenRead;
+			if (len > BigInt(bytes.length - start)) return undefined;
+			offset = start + Number(len);
+			if (field === 1n) {
+				try {
+					reason = UTF8_STRICT.decode(bytes.subarray(start, offset));
+				} catch {
+					return undefined;
+				}
+			}
+		} else if (wire === 5) {
+			if (field === 1n || offset + 4 > bytes.length) return undefined;
+			offset += 4;
+		} else {
+			return undefined;
+		}
+	}
+	return reason;
+}
+
+/** Why Identity refused, from the first matching ErrorInfo detail of a Connect error. */
+function refusalReason(body: JsonRecord | undefined): string | undefined {
+	if (!Array.isArray(body?.details)) return undefined;
+	for (const d of body.details) {
+		if (!d || typeof d !== "object" || d.type !== "google.rpc.ErrorInfo" || typeof d.value !== "string") continue;
+		const reason = errorInfoReason(d.value);
+		if (reason && REFUSAL_REASONS.has(reason)) return reason;
+	}
+	return undefined;
+}
+
 /** The exchange response, or null when the identity service rejected the caller's token. Throws IdentityUnavailable for anything else. */
 async function exchange(url: string, init: RequestInit): Promise<JsonRecord | null> {
 	let status = 0;
@@ -106,8 +185,10 @@ async function exchange(url: string, init: RequestInit): Promise<JsonRecord | nu
 		/* handled below: no usable answer */
 	}
 	if (body && status >= 200 && status < 300) return body;
-	// Without a code the answer came from something in between. A bad service token has the same code as a bad login; only the message tells them apart.
-	const ownToken = /service token/i.test(String(body?.message ?? ""));
+	// Without a code the answer came from something in between. A refused service token has the same codes as a refused login; the reason tells them apart.
+	const reason = refusalReason(body);
+	// Identity releases without reasons say it only in the message.
+	const ownToken = reason ? reason === "SERVICE_TOKEN_REJECTED" : /service token/i.test(String(body?.message ?? ""));
 	if ((body?.code === "unauthenticated" || body?.code === "permission_denied") && !ownToken) return null;
 	throw new IdentityUnavailable(`identity service returned ${status ? `HTTP ${status}` : "no response"}${ownToken ? ": this server's service token was refused" : ""}`);
 }
