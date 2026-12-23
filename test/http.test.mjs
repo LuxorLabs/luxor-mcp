@@ -346,7 +346,7 @@ describe("OAuth", () => {
 		await sleep(1200);
 		assert.equal(checking, undefined, "a rejected login is not checked again");
 		assert.equal(api.of("TerminateSession").length, 0);
-		assert.equal(api.last("CreateSession").pauseRetention, "60s");
+		assert.equal(api.last("CreateSession").pauseRetention, "1s");
 	});
 	test("one caller cannot cancel another's call, or use up its slots", async () => {
 		api.handlers.Run = () => sleep(3000, { exitCode: 0 }, { ref: false });
