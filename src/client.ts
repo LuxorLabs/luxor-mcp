@@ -102,6 +102,9 @@ function allowedRedirect(from: string, res: Response): string | undefined {
 	return target.origin === source.origin || upgraded ? target.href : undefined;
 }
 
+/** The caller's login is no longer valid, so asking again cannot help. */
+export class LoginRejected extends Error {}
+
 const DEFAULT_SLOW_TIMEOUT_MS = 600_000;
 
 // Session-credential cache lifetime handling: a credential whose expiry the API
@@ -319,9 +322,9 @@ export class TenkiClient {
 		const deadline = Date.now() + budget;
 		for (let attempt = 0; ; attempt++) {
 			let res: { ok: boolean; status: number; headers: Headers; text: string };
-			// Asked for per attempt: a hosted caller's credential lives for about a minute.
-			const auth = await this.controlAuthHeaders();
 			try {
+				// Asked for per attempt: a hosted caller's credential lives for about a minute.
+				const auth = await this.controlAuthHeaders();
 				res = await this.fetchTextWithTimeout(
 					url,
 					{
@@ -337,7 +340,7 @@ export class TenkiClient {
 			} catch (e) {
 				// Transport failure: the request may or may not have reached the
 				// server, so only methods that cannot double-apply are retried.
-				if (attempt < MAX_RETRIES && !cancel?.aborted && !NON_IDEMPOTENT_METHOD.test(method)) {
+				if (attempt < MAX_RETRIES && !cancel?.aborted && !(e instanceof LoginRejected) && !NON_IDEMPOTENT_METHOD.test(method)) {
 					const wait = this.backoffMs(attempt, null);
 					if (Date.now() + wait < deadline) {
 						await sleep(wait);
