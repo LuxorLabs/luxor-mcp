@@ -2,7 +2,7 @@
 
 All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). This project follows semantic versioning.
 
-## [Unreleased]
+## [0.5.1] - 2026-12-23
 
 - Credentials and requests are never forwarded to another address when Identity, the API or a sandbox endpoint answers with a redirect. A 307 or 308 within the API, or from `http` to `https`, still works.
 - If a login cannot be checked during a long call, the error says earlier steps may have taken effect, without internal details.

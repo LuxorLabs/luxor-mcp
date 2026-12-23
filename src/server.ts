@@ -14,7 +14,7 @@ import { readEnv } from "./env.js";
 import { type ExposureConfig, exposureFor, exposureFromEnv, parseFlag } from "./exposure.js";
 import { instructionsFor } from "./instructions.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.5.1";
 
 export interface ServerOptions {
 	/** Defaults to the environment's settings. */
