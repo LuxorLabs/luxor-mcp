@@ -177,7 +177,7 @@ export async function runCode(
 		const owner = await client.resolveOwner();
 		const lifetime = Math.max(600, (opts.timeoutSeconds ?? 0) + 120);
 		const { session } = await client.createSession(
-			{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, pauseRetention: "60s", waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
+			{ cpuCores: 1, memoryMb: 1024, maxDuration: `${lifetime}s`, idleTimeoutMinutes: 5, pauseRetention: "1s", waitReady: true, ...owner, ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}) },
 			signal,
 		);
 		sessionId = session.id as string;
