@@ -43,7 +43,7 @@ const CREDENTIAL_HELP: Record<CredentialKind, string> = {
 
 export const authTools = [
 	defineTool({
-		name: "tenki_auth_status",
+		name: "luxor_auth_status",
 		title: "Check Credential Status",
 		toolset: "core",
 		kind: "read",

@@ -1,5 +1,5 @@
 /**
- * OFFLINE result-path suite: the shape of a tenki_exec result, tenki_move_path
+ * OFFLINE result-path suite: the shape of a luxor_exec result, luxor_move_path
  * semantics, and paths reaching the API unchanged. What exec does in a shell is
  * covered by exec.test.mjs.
  * Runs the real server in-memory against a stubbed API client — ZERO network.
@@ -40,7 +40,7 @@ const baseResult = {
 // 1) result contract: structuredContent, and the same JSON as text for clients that read only that
 {
 	const client = await connect({ execCaptured: async () => ({ ...baseResult }) });
-	const res = await client.callTool({ name: "tenki_exec", arguments: { session_id: "s1", command: "echo", args: ["hi"] } });
+	const res = await client.callTool({ name: "luxor_exec", arguments: { session_id: "s1", command: "echo", args: ["hi"] } });
 	check("exec call succeeds", res.isError !== true, JSON.stringify(res.content).slice(0, 120));
 	check("structuredContent carries the typed result", res.structuredContent?.ok === true && res.structuredContent?.stdout === "plain\n");
 	check("one text block", res.content?.length === 1);
@@ -48,12 +48,12 @@ const baseResult = {
 	await client.close();
 }
 
-// 2) tenki_move_path: ok keys off the exit code, capture trouble is surfaced separately
+// 2) luxor_move_path: ok keys off the exit code, capture trouble is surfaced separately
 {
 	const client = await connect({
 		execCaptured: async () => ({ ...baseResult, stdout: "", exitCode: 0, ok: false, captureError: "ReadFile blip" }),
 	});
-	const res = await client.callTool({ name: "tenki_move_path", arguments: { session_id: "s1", from: "/home/tenki/a", to: "/home/tenki/b" } });
+	const res = await client.callTool({ name: "luxor_move_path", arguments: { session_id: "s1", from: "/home/tenki/a", to: "/home/tenki/b" } });
 	const j = JSON.parse(res.content?.find((c) => c.type === "text")?.text ?? "{}");
 	check("move with exit 0 + capture failure → ok:true", j.ok === true, JSON.stringify(j));
 	check("move surfaces captureError", j.captureError === "ReadFile blip");
@@ -63,7 +63,7 @@ const baseResult = {
 	const client = await connect({
 		execCaptured: async () => ({ ...baseResult, exitCode: 1, ok: false, stderr: "mv: cannot stat" }),
 	});
-	const res = await client.callTool({ name: "tenki_move_path", arguments: { session_id: "s1", from: "/home/tenki/a", to: "/home/tenki/b" } });
+	const res = await client.callTool({ name: "luxor_move_path", arguments: { session_id: "s1", from: "/home/tenki/a", to: "/home/tenki/b" } });
 	const j = JSON.parse(res.content?.find((c) => c.type === "text")?.text ?? "{}");
 	check("move with exit 1 → ok:false + stderr", j.ok === false && j.stderr === "mv: cannot stat", JSON.stringify(j));
 	await client.close();
@@ -81,16 +81,16 @@ const baseResult = {
 		data: async (_sid, method, req) => { seen[method] = req.path; return {}; },
 		execCaptured: async (_sid, _cmd, opts) => { seen.mvArgs = opts.args; return { ...baseResult, stdout: "" }; },
 	});
-	const read = await client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", path: spacey } });
+	const read = await client.callTool({ name: "luxor_read_file", arguments: { session_id: "s1", path: spacey } });
 	check("read_file passes a spacey path verbatim", read.isError !== true && seen.read === spacey, JSON.stringify(seen.read));
-	await client.callTool({ name: "tenki_stat_path", arguments: { session_id: "s1", path: spacey } });
+	await client.callTool({ name: "luxor_stat_path", arguments: { session_id: "s1", path: spacey } });
 	check("stat_path passes a spacey path verbatim", seen.Stat === spacey, JSON.stringify(seen.Stat));
-	const mv = await client.callTool({ name: "tenki_move_path", arguments: { session_id: "s1", from: spacey, to: "/home/tenki/b" } });
+	const mv = await client.callTool({ name: "luxor_move_path", arguments: { session_id: "s1", from: spacey, to: "/home/tenki/b" } });
 	check("move_path passes a spacey source verbatim", mv.isError !== true && Array.isArray(seen.mvArgs) && seen.mvArgs.includes(spacey), JSON.stringify(seen.mvArgs));
 	check("move_path guards operands with -- (leading-hyphen paths aren't mv options)", seen.mvArgs?.[0] === "--", JSON.stringify(seen.mvArgs));
 	let blankRejected = false;
 	try {
-		const b = await client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", path: "   " } });
+		const b = await client.callTool({ name: "luxor_read_file", arguments: { session_id: "s1", path: "   " } });
 		blankRejected = b.isError === true;
 	} catch {
 		blankRejected = true;

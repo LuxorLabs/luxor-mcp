@@ -1,7 +1,7 @@
 {
   "name": "tenki",
   "displayName": "Tenki Sandbox",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Disposable microVM sandboxes for AI agents: create sandboxes, run code, read/write files, run git, expose preview URLs.",
   "author": { "name": "Luxor AI", "url": "https://luxor.ai" },
   "homepage": "https://github.com/LuxorLabs/luxor-mcp#readme",
@@ -22,7 +22,8 @@
       "command": "npx",
       "args": ["-y", "@tenkicloud/mcp"],
       "env": {
-        "TENKI_API_KEY": "${user_config.api_key}"
+        "TENKI_API_KEY": "${user_config.api_key}",
+        "LUXOR_MCP_TOOL_PREFIX": "tenki"
       }
     }
   }

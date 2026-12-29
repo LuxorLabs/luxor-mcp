@@ -37,7 +37,7 @@ async function connect(url, headers = {}) {
 }
 const HEADERS = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 const rpc = (method, params = {}, id = 1) => JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params });
-const callExec = (command, id = 1) => rpc("tools/call", { name: "tenki_exec", arguments: { session_id: SID, command } }, id);
+const callExec = (command, id = 1) => rpc("tools/call", { name: "luxor_exec", arguments: { session_id: SID, command } }, id);
 const post = (url, body, headers = {}, init = {}) => fetch(url, { method: "POST", headers: { ...HEADERS, ...headers }, body, ...init });
 async function until(cond, ms = 3000) {
 	for (const end = Date.now() + ms; !cond(); await sleep(10)) if (Date.now() > end) throw new Error("condition not reached");
@@ -67,7 +67,7 @@ describe("stateless", () => {
 		await sleep(50); // the client's pool notices the closed socket
 		servers.push(startHttp(upstream(), port));
 		await once(servers.at(-1), "listening");
-		assert.notEqual((await client.callTool({ name: "tenki_whoami", arguments: {} })).isError, true);
+		assert.notEqual((await client.callTool({ name: "luxor_whoami", arguments: {} })).isError, true);
 	});
 	test("requests of one client may reach different replicas", async () => {
 		const [a, b] = [await serve(upstream()), await serve(upstream())];
@@ -111,10 +111,10 @@ describe("URL scoping", () => {
 
 	test("toolsets and read_only pick what one connection sees", async () => {
 		const url = await serve(new TenkiClient("lx_test", api.url));
-		assert.ok(!(await names(url)).includes("tenki_git_log"));
-		assert.ok((await names(`${url}?toolsets=core,git`)).includes("tenki_git_log"));
+		assert.ok(!(await names(url)).includes("luxor_git_log"));
+		assert.ok((await names(`${url}?toolsets=core,git`)).includes("luxor_git_log"));
 		const ro = await names(`${url}?read_only=true`);
-		assert.ok(ro.includes("tenki_read_file") && !ro.includes("tenki_exec"));
+		assert.ok(ro.includes("luxor_read_file") && !ro.includes("luxor_exec"));
 	});
 	test("read_only binds the calls, not only the list", async () => {
 		const url = await serve(new TenkiClient("lx_test", api.url));
@@ -133,7 +133,7 @@ describe("URL scoping", () => {
 		process.env.LUXOR_MCP_READONLY = "1";
 		const url = await serve(new TenkiClient("lx_test", api.url));
 		const seen = await names(`${url}?toolsets=all&read_only=false`);
-		assert.ok(!seen.includes("tenki_exec") && !seen.includes("tenki_git_log") && seen.includes("tenki_read_file"));
+		assert.ok(!seen.includes("luxor_exec") && !seen.includes("luxor_git_log") && seen.includes("luxor_read_file"));
 		assert.equal(await status(`${url}?toolsets=git`), 400);
 	});
 });
@@ -160,7 +160,7 @@ describe("cancellation", () => {
 		const [a, b] = [await connect(url), await connect(url)];
 		assert.notEqual(a.transport.sessionId, b.transport.sessionId);
 		const stop = new AbortController();
-		const args = { name: "tenki_exec", arguments: { session_id: SID, command: "x" } };
+		const args = { name: "luxor_exec", arguments: { session_id: SID, command: "x" } };
 		const cancelled = a.client.callTool(args, undefined, { signal: stop.signal }).catch((e) => e);
 		await until(() => api.of("Run").length === 1);
 		void b.client.callTool(args).catch(() => {});
@@ -300,7 +300,7 @@ describe("OAuth", () => {
 			return { session: { id: SID, state: ++polls > 3 ? "SESSION_STATE_RUNNING" : "SESSION_STATE_CREATING" } };
 		};
 		const url = await serve(null);
-		const body = await (await post(url, rpc("tools/call", { name: "tenki_create_sandbox", arguments: {} }), as("token-a"))).text();
+		const body = await (await post(url, rpc("tools/call", { name: "luxor_create_sandbox", arguments: {} }), as("token-a"))).text();
 		assert.match(body, /RUNNING/);
 		assert.ok(new Set(seen.map((t) => t.n)).size > 1, "the credential was renewed during the call");
 		assert.ok(seen.every((t) => t.sub === "user-a"));
@@ -309,7 +309,7 @@ describe("OAuth", () => {
 		ttl = 1;
 		api.handlers.CreateSession = () => ((mode = "revoked"), { session: { id: SID, state: "SESSION_STATE_CREATING" } });
 		const url = await serve(null);
-		assert.match(await (await post(url, rpc("tools/call", { name: "tenki_create_sandbox", arguments: {} }), as("token-a"))).text(), /isError\\?":true|no longer valid/);
+		assert.match(await (await post(url, rpc("tools/call", { name: "luxor_create_sandbox", arguments: {} }), as("token-a"))).text(), /isError\\?":true|no longer valid/);
 		assert.equal(api.of("GetSession").length, 0);
 	});
 	test("an identity outage during a call stops it without internal details", async () => {
@@ -320,7 +320,7 @@ describe("OAuth", () => {
 			const token = `outage-${outage}`;
 			callers[token] = "user-a";
 			api.handlers.CreateSession = () => ((mode = outage), { session: { id: SID, state: "SESSION_STATE_CREATING" } });
-			const body = await (await post(url, rpc("tools/call", { name: "tenki_create_sandbox", arguments: {} }), as(token))).text();
+			const body = await (await post(url, rpc("tools/call", { name: "luxor_create_sandbox", arguments: {} }), as(token))).text();
 			assert.match(body, /could not be checked right now/, outage);
 			assert.doesNotMatch(body, /identity service|service token|HTTP \d/i, outage);
 			assert.equal(api.of("CreateSession").length, 1);
@@ -332,7 +332,7 @@ describe("OAuth", () => {
 		callers["short-outage"] = "user-a";
 		api.handlers.Run = () => ((mode = "down"), setTimeout(() => (mode = "up"), 200), { exitCode: 0 });
 		const url = await serve(null);
-		assert.match(await (await post(url, rpc("tools/call", { name: "tenki_run_code", arguments: { language: "shell", code: "true" } }), as("short-outage"))).text(), /exitCode\\?":0/);
+		assert.match(await (await post(url, rpc("tools/call", { name: "luxor_run_code", arguments: { language: "shell", code: "true" } }), as("short-outage"))).text(), /exitCode\\?":0/);
 		await until(() => api.of("TerminateSession").length === 1);
 	});
 	test("a sandbox run_code can no longer remove is deleted soon after it pauses", async () => {
@@ -340,7 +340,7 @@ describe("OAuth", () => {
 		callers["revoked-in-run"] = "user-a";
 		api.handlers.Run = () => ((mode = "revoked"), (checking = undefined), { exitCode: 0 });
 		const url = await serve(null);
-		await (await post(url, rpc("tools/call", { name: "tenki_run_code", arguments: { language: "shell", code: "true" } }), as("revoked-in-run"))).text();
+		await (await post(url, rpc("tools/call", { name: "luxor_run_code", arguments: { language: "shell", code: "true" } }), as("revoked-in-run"))).text();
 		await until(() => checking === "revoked-in-run");
 		checking = undefined;
 		await sleep(1200);
@@ -421,7 +421,7 @@ describe("OAuth", () => {
 			return { credential: { credential: api.validCert }, dataPlaneEndpoint: api.url };
 		};
 		const url = await serve(null);
-		const read = async (t) => (await post(url, rpc("tools/call", { name: "tenki_list_files", arguments: { session_id: SID } }), as(t))).text();
+		const read = async (t) => (await post(url, rpc("tools/call", { name: "luxor_list_files", arguments: { session_id: SID } }), as(t))).text();
 		assert.doesNotMatch(await read("token-a"), /isError/);
 		assert.match(await read("token-b"), /session not found/);
 	});

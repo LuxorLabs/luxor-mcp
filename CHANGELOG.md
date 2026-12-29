@@ -4,7 +4,8 @@ All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). Thi
 
 ## [Unreleased]
 
-- Removed `tenki_get_upload_url`. The API never implemented it, so every call failed. For a small binary file, write it as base64 with `tenki_write_file` and decode it with `tenki_exec`; for a larger one use the CLI, `luxor sandbox write --data-file`.
+- **Renamed:** tools are now listed as `luxor_*` instead of `tenki_*`, for example `luxor_exec`. The old names can still be called and still work in `LUXOR_MCP_DISABLED_TOOLS`. If your client has permission rules or an allowlist with exact tool names, update them, or set `LUXOR_MCP_TOOL_PREFIX=tenki` to keep the old names. The legacy `tenki` Claude Code plugin sets it for you.
+- Removed `tenki_get_upload_url`. The API never implemented it, so every call failed. For a small binary file, write it as base64 with `luxor_write_file` and decode it with `luxor_exec`; for a larger one use the CLI, `luxor sandbox write --data-file`.
 
 ## [0.5.1] - 2026-12-23
 

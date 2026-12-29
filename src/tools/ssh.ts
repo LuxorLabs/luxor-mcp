@@ -9,7 +9,7 @@ const SSH_GATEWAY_SERVICE = "tenki.sandbox.v1.SSHGatewayClientService";
 
 export const sshTools = [
 	defineTool({
-		name: "tenki_update_ssh_keys",
+		name: "luxor_update_ssh_keys",
 		title: "Set SSH Authorized Keys",
 		toolset: "ssh",
 		kind: "destructive",
@@ -18,7 +18,7 @@ export const sshTools = [
 		run: async (a, { client }) => ok(await client.control("UpdateSSHAuthorizedKeys", { sessionId: a.session_id, sshAuthorizedKeys: a.public_keys })),
 	}),
 	defineTool({
-		name: "tenki_issue_ssh_cert",
+		name: "luxor_issue_ssh_cert",
 		title: "Issue SSH Certificate",
 		toolset: "ssh",
 		kind: "additive",
@@ -39,7 +39,7 @@ export const sshTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_list_ssh_gateways",
+		name: "luxor_list_ssh_gateways",
 		title: "List SSH Gateways",
 		toolset: "ssh",
 		kind: "read",

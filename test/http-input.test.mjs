@@ -53,7 +53,7 @@ try {
 	const client = new Client({ name: "http-input-test", version: "1.0.0" });
 	await client.connect(transport);
 	const { tools } = await client.listTools();
-	if (!tools.some((t) => t.name === "tenki_exec")) throw new Error("a normal MCP request did not list tenki_exec");
+	if (!tools.some((t) => t.name === "luxor_exec")) throw new Error("a normal MCP request did not list luxor_exec");
 	await client.close();
 
 	console.log("✓ oversized chunked POST rejected with 413");

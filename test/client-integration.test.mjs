@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SERVER = join(REPO_ROOT, "dist", "index.js");
 const OLDER_PROTOCOL = "2024-11-05"; // a known older supported MCP protocol version (must still negotiate)
-const NAME_RE = /^tenki_[a-z0-9_]+$/;
+const NAME_RE = /^luxor_[a-z0-9_]+$/;
 const DOC_STDERR = "no credential, starting in unauthenticated mode";
 const BANNER = "tenki-mcp running on stdio";
 
@@ -119,7 +119,7 @@ async function rawHandshake(protocolVersion) {
 	return { rec, init, list, initMs };
 }
 
-/** Spawn a fresh MCP client with an arbitrary key, call tenki_whoami, capture the result. */
+/** Spawn a fresh MCP client with an arbitrary key, call luxor_whoami, capture the result. */
 async function spawnClientWhoami(key) {
 	const transport = new StdioClientTransport({
 		command: process.execPath,
@@ -134,7 +134,7 @@ async function spawnClientWhoami(key) {
 	let text = "", isErr = false, threw = false;
 	const t0 = Date.now();
 	try {
-		const res = await client.callTool({ name: "tenki_whoami", arguments: {} }, CallToolResultSchema, { timeout: 30000 });
+		const res = await client.callTool({ name: "luxor_whoami", arguments: {} }, CallToolResultSchema, { timeout: 30000 });
 		text = res.content?.find((c) => c.type === "text")?.text ?? "";
 		isErr = !!res.isError;
 	} catch (e) {
@@ -172,7 +172,7 @@ try {
 		must(caps?.tools?.listChanged === true, `capabilities.tools.listChanged=${JSON.stringify(caps?.tools)}`);
 	});
 
-	await h.check(`tools/list: ${h.tools.length} unique tenki_* tools, all described with object schemas`, async () => {
+	await h.check(`tools/list: ${h.tools.length} unique luxor_* tools, all described with object schemas`, async () => {
 		must(h.tools.length > 0 && h.tools.length < 25, `advertised ${h.tools.length} tools; the default set stays under 25`);
 		const names = h.tools.map((t) => t.name);
 		const dupes = names.filter((n, i) => names.indexOf(n) !== i);

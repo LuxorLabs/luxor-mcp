@@ -15,7 +15,7 @@ const urlRow = (u: Record<string, unknown>) =>
 
 export const previewTools = [
 	defineTool({
-		name: "tenki_expose_port",
+		name: "luxor_expose_port",
 		title: "Expose Port",
 		toolset: "core",
 		kind: "additive",
@@ -25,7 +25,7 @@ export const previewTools = [
 			ok(await client.control("ExposePort", compact({ sessionId: a.session_id, port: a.port, slug: a.slug, expiresAt: a.expires_at }))),
 	}),
 	defineTool({
-		name: "tenki_list_preview_urls",
+		name: "luxor_list_preview_urls",
 		title: "List Preview URLs",
 		toolset: "core",
 		kind: "read",
@@ -52,7 +52,7 @@ export const previewTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_delete_preview_url",
+		name: "luxor_delete_preview_url",
 		title: "Delete Preview URL",
 		toolset: "core",
 		kind: "destructive",
@@ -61,7 +61,7 @@ export const previewTools = [
 		run: async (a, { client }) => ok(await client.control("DeletePreviewUrl", { previewUrlId: a.preview_url_id })),
 	}),
 	defineTool({
-		name: "tenki_open_preview",
+		name: "luxor_open_preview",
 		title: "Open Authenticated Preview",
 		toolset: "previews",
 		// Opening the same port again replaces its earlier preview.
@@ -71,19 +71,19 @@ export const previewTools = [
 		run: async (a, { client }) => ok(await client.control("OpenPreview", compact({ sessionId: a.session_id, port: a.port, expiresAt: a.expires_at }))),
 	}),
 	defineTool({
-		name: "tenki_get_preview_url",
+		name: "luxor_get_preview_url",
 		title: "Get Preview URL",
 		toolset: "previews",
 		kind: "read",
 		description: "Get one preview URL by id or slug.",
 		input: { preview_url_id: urlIdSchema.optional(), slug: slugSchema.optional().describe("Its subdomain.") },
 		async run(a, { client }) {
-			if ((a.preview_url_id === undefined) === (a.slug === undefined)) throw new Error("tenki_get_preview_url: pass exactly one of preview_url_id or slug.");
+			if ((a.preview_url_id === undefined) === (a.slug === undefined)) throw new Error("luxor_get_preview_url: pass exactly one of preview_url_id or slug.");
 			return ok(await client.control("GetPreviewUrl", a.preview_url_id ? { previewUrlId: a.preview_url_id } : { slug: a.slug }));
 		},
 	}),
 	defineTool({
-		name: "tenki_bind_preview_url",
+		name: "luxor_bind_preview_url",
 		title: "Bind Preview URL",
 		toolset: "previews",
 		kind: "destructive",
@@ -93,7 +93,7 @@ export const previewTools = [
 			ok(await client.control("BindPreviewUrl", compact({ previewUrlId: a.preview_url_id, sessionId: a.session_id, port: a.port, expiresAt: a.expires_at }))),
 	}),
 	defineTool({
-		name: "tenki_unbind_preview_url",
+		name: "luxor_unbind_preview_url",
 		title: "Unbind Preview URL",
 		toolset: "previews",
 		kind: "destructive",
@@ -102,16 +102,16 @@ export const previewTools = [
 		run: async (a, { client }) => ok(await client.control("UnbindPreviewUrl", { previewUrlId: a.preview_url_id })),
 	}),
 	defineTool({
-		name: "tenki_touch_preview",
+		name: "luxor_touch_preview",
 		title: "Keep Preview Alive",
 		toolset: "previews",
 		kind: "additive",
 		description: "Keep a private preview from being closed as idle.",
-		input: { preview_token: z.string().describe("Token from tenki_open_preview.") },
+		input: { preview_token: z.string().describe("Token from luxor_open_preview.") },
 		run: async (a, { client }) => ok(await client.control("TouchPreview", { previewToken: a.preview_token })),
 	}),
 	defineTool({
-		name: "tenki_resolve_preview_token",
+		name: "luxor_resolve_preview_token",
 		title: "Resolve Preview Token",
 		toolset: "previews",
 		kind: "read",

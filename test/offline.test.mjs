@@ -41,17 +41,17 @@ async function connectWith(env, name) {
 
 // 1) UNAUTHENTICATED contract: a missing credential must NOT be fatal. Exiting
 // here is what MCP clients report as an opaque "server failed to start", with
-// stderr swallowed — so the server boots with tenki_auth_status alone and the
+// stderr swallowed — so the server boots with luxor_auth_status alone and the
 // agent can discover the real problem.
 {
 	const c = await connectWith({ TENKI_API_KEY: "", TENKI_AUTH_TOKEN: "" }, "offline-noauth");
 	const { tools } = await c.listTools();
 	check("no credential → server still boots and completes the handshake", true);
 	check("no credential → exactly 1 tool registered", tools.length === 1, `${tools.length}: ${tools.map((t) => t.name).join(",")}`);
-	check("no credential → that tool is tenki_auth_status", tools[0]?.name === "tenki_auth_status");
+	check("no credential → that tool is luxor_auth_status", tools[0]?.name === "luxor_auth_status");
 	check("auth_status is annotated read-only (survives TENKI_MCP_READONLY)", tools[0]?.annotations?.readOnlyHint === true, JSON.stringify(tools[0]?.annotations));
 
-	const res = await c.callTool({ name: "tenki_auth_status", arguments: {} });
+	const res = await c.callTool({ name: "luxor_auth_status", arguments: {} });
 	const s = res.structuredContent ?? {};
 	check("auth_status reports authenticated:false", s.authenticated === false, JSON.stringify(s).slice(0, 120));
 	check("auth_status reports credential 'none'", s.credential === "none", JSON.stringify(s.credential));
@@ -66,7 +66,7 @@ async function connectWith(env, name) {
 {
 	const ORY = "ory_st_offline_dummy_session";
 	const c = await connectWith({ TENKI_API_KEY: "", TENKI_AUTH_TOKEN: ORY }, "offline-ory");
-	const res = await c.callTool({ name: "tenki_auth_status", arguments: {} });
+	const res = await c.callTool({ name: "luxor_auth_status", arguments: {} });
 	const s = res.structuredContent ?? {};
 	check("ory_st_ token classified as oauth_session_token", s.credential === "oauth_session_token", JSON.stringify(s.credential));
 	check("auth_status names the source env var", s.source === "TENKI_AUTH_TOKEN", JSON.stringify(s.source));
@@ -79,7 +79,7 @@ async function connectWith(env, name) {
 {
 	const LX = "lx_offline_dummy_key";
 	const c = await connectWith({ LUXOR_API_KEY: LX, TENKI_API_KEY: DUMMY, TENKI_AUTH_TOKEN: "ory_st_legacy" }, "offline-luxor");
-	const res = await c.callTool({ name: "tenki_auth_status", arguments: {} });
+	const res = await c.callTool({ name: "luxor_auth_status", arguments: {} });
 	const s = res.structuredContent ?? {};
 	check("LUXOR_API_KEY wins over TENKI_AUTH_TOKEN/TENKI_API_KEY", s.source === "LUXOR_API_KEY", JSON.stringify(s.source));
 	check("lx_ key classified as api_key", s.credential === "api_key", JSON.stringify(s.credential));
@@ -93,7 +93,7 @@ async function connectWith(env, name) {
 	const status = async (env, name) => {
 		const c = await connectWith({ LUXOR_AUTH_TOKEN: "", TENKI_AUTH_TOKEN: "", ...env }, name);
 		const { tools } = await c.listTools();
-		const res = await c.callTool({ name: "tenki_auth_status", arguments: {} });
+		const res = await c.callTool({ name: "luxor_auth_status", arguments: {} });
 		await c.close();
 		return { s: res.structuredContent ?? {}, tools, raw: JSON.stringify(res) };
 	};
@@ -141,13 +141,13 @@ try {
 	const names = tools.map((t) => t.name);
 	check("standalone registry terminology is absent", !/registry/i.test(JSON.stringify(tools)));
 	check("no duplicate tool names", new Set(names).size === names.length);
-	check("every tool name matches ^tenki_[a-z0-9_]+$", names.every((n) => /^tenki_[a-z0-9_]+$/.test(n)));
+	check("every tool name matches ^luxor_[a-z0-9_]+$", names.every((n) => /^luxor_[a-z0-9_]+$/.test(n)));
 	check("every tool has a non-empty description", tools.every((t) => typeof t.description === "string" && t.description.length > 0));
 	check("every tool has an object inputSchema", tools.every((t) => t.inputSchema?.type === "object"));
 
-	const execTool = tools.find((t) => t.name === "tenki_exec");
+	const execTool = tools.find((t) => t.name === "luxor_exec");
 	check(
-		"tenki_exec carries its annotations",
+		"luxor_exec carries its annotations",
 		execTool?.annotations?.readOnlyHint === false && execTool?.annotations?.openWorldHint === true,
 		JSON.stringify(execTool?.annotations),
 	);
@@ -155,7 +155,7 @@ try {
 	// 3) pre-network validation: an out-of-range arg is rejected by zod BEFORE any API call
 	let rejected = false;
 	try {
-		const r = await client.callTool({ name: "tenki_create_sandbox", arguments: { cpu_cores: 999 } });
+		const r = await client.callTool({ name: "luxor_create_sandbox", arguments: { cpu_cores: 999 } });
 		rejected = r.isError === true; // some SDK versions return isError instead of throwing
 	} catch (e) {
 		rejected = /-32602|invalid|validation/i.test(e?.message ?? "");
@@ -181,39 +181,39 @@ try {
 
 		check(
 			"out-of-range port rejected pre-network (99999)",
-			await rejectsPreNetwork("tenki_expose_port", { session_id: "s", port: 99999 }, /65535|less than or equal/i),
+			await rejectsPreNetwork("luxor_expose_port", { session_id: "s", port: 99999 }, /65535|less than or equal/i),
 		);
 		check(
 			"removed registry_ref is rejected pre-network instead of silently booting the default image",
-			await rejectsPreNetwork("tenki_create_sandbox", { registry_ref: "workspace/template:latest" }, /unrecognized key|registry_ref/i),
+			await rejectsPreNetwork("luxor_create_sandbox", { registry_ref: "workspace/template:latest" }, /unrecognized key|registry_ref/i),
 		);
 		check(
 			"git clone without a repo rejected pre-network",
-			await rejectsPreNetwork("tenki_git_clone", { session_id: "s" }, /repo/i),
+			await rejectsPreNetwork("luxor_git_clone", { session_id: "s" }, /repo/i),
 		);
 		check(
 			"git log max_count above 1000 rejected pre-network",
-			await rejectsPreNetwork("tenki_git_log", { session_id: "s", max_count: 5000 }, /1000|less than or equal/i),
+			await rejectsPreNetwork("luxor_git_log", { session_id: "s", max_count: 5000 }, /1000|less than or equal/i),
 		);
 		check(
 			"whitespace-only session id rejected pre-network",
-			await rejectsPreNetwork("tenki_get_sandbox", { session_id: "   " }, /at least 1 character|>=1 characters/i),
+			await rejectsPreNetwork("luxor_get_sandbox", { session_id: "   " }, /at least 1 character|>=1 characters/i),
 		);
 		check(
-			"empty path rejected pre-network (tenki_read_file)",
-			await rejectsPreNetwork("tenki_read_file", { session_id: "s", path: "  " }, /must not be empty or whitespace-only/i),
+			"empty path rejected pre-network (luxor_read_file)",
+			await rejectsPreNetwork("luxor_read_file", { session_id: "s", path: "  " }, /must not be empty or whitespace-only/i),
 		);
 		check(
 			"odd memory_mb rejected pre-network (API requires 2 MiB alignment)",
-			await rejectsPreNetwork("tenki_create_sandbox", { memory_mb: 1025 }, /2 MiB/i),
+			await rejectsPreNetwork("luxor_create_sandbox", { memory_mb: 1025 }, /2 MiB/i),
 		);
 		check(
 			"bulk terminate over 100 ids rejected pre-network (API max_items 100)",
-			await rejectsPreNetwork("tenki_terminate_sandbox", { session_ids: Array.from({ length: 101 }, (_, i) => `s${i}`) }, /100/),
+			await rejectsPreNetwork("luxor_terminate_sandbox", { session_ids: Array.from({ length: 101 }, (_, i) => `s${i}`) }, /100/),
 		);
 		check(
 			"get_preview_url with neither id nor slug rejected before any call",
-			await rejectsPreNetwork("tenki_get_preview_url", {}, /exactly one of preview_url_id or slug/i),
+			await rejectsPreNetwork("luxor_get_preview_url", {}, /exactly one of preview_url_id or slug/i),
 		);
 	}
 
@@ -221,29 +221,29 @@ try {
 	{
 		const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
 		const props = (n) => Object.keys(byName[n]?.inputSchema?.properties ?? {});
-		check("removed workspace-settings tools are gone", !["tenki_get_workspace_settings", "tenki_update_workspace_settings", "tenki_get_snapshot_retention_settings", "tenki_update_snapshot_retention_settings"].some((n) => byName[n]));
-		check("update_sandbox no longer advertises idle_timeout_minutes (UpdateSession has no such field)", !props("tenki_update_sandbox").includes("idle_timeout_minutes"));
-		check("update_sandbox advertises sticky", props("tenki_update_sandbox").includes("sticky"));
-		check("list_ssh_gateways takes region/session_id, not workspace_id", props("tenki_list_ssh_gateways").includes("region") && !props("tenki_list_ssh_gateways").includes("workspace_id"));
-		check("get_download_url no longer REQUIRES session_id", !(byName["tenki_get_download_url"]?.inputSchema?.required ?? []).includes("session_id"));
-		check("get_sandbox takes a metrics window", props("tenki_get_sandbox").includes("metrics_window_seconds"));
-		check("create_sandbox advertises egress + volumes + sticky", ["egress_allow_domains", "volumes", "sticky"].every((k) => props("tenki_create_sandbox").includes(k)));
-		check("create_sandbox advertises secret_files + secret_policies + tailnet", ["secret_files", "secret_policies", "tailnet"].every((k) => props("tenki_create_sandbox").includes(k)));
-		check("list tools advertise search/states/sort_by/include_facets", ["tenki_list_sandboxes", "tenki_list_volumes", "tenki_list_templates", "tenki_list_preview_urls"].every((n) => ["search", "states", "sort_by", "include_facets"].every((k) => props(n).includes(k))));
-		check("egress policy tools advertised", ["tenki_create_egress_policy", "tenki_update_egress_policy", "tenki_get_egress_policy", "tenki_list_egress_policies", "tenki_delete_egress_policy"].every((n) => byName[n]));
-		check("update/delete egress policy REQUIRE expected_revision", ["tenki_update_egress_policy", "tenki_delete_egress_policy"].every((n) => (byName[n]?.inputSchema?.required ?? []).includes("expected_revision")));
-		check("create_sandbox advertises egress_policies + egress_intercept_https + egress_http_rules", ["egress_policies", "egress_intercept_https", "egress_http_rules"].every((k) => props("tenki_create_sandbox").includes(k)));
-		check("template build history + delete tools advertised", props("tenki_list_template_builds").includes("template_id") && props("tenki_delete_template_build").includes("build_id"));
-		check("fork_sandbox advertised with session_id (required) + count/name_prefix/wait", (byName["tenki_fork_sandbox"]?.inputSchema?.required ?? []).includes("session_id") && ["count", "name_prefix", "wait"].every((k) => props("tenki_fork_sandbox").includes(k)));
-		check("list_ci_runner_sizes advertised as a read tool", byName["tenki_list_ci_runner_sizes"]?.annotations?.readOnlyHint === true);
-		check("allowed_ports on egress policies + create_sandbox; disable_tailnet on create_sandbox", props("tenki_create_egress_policy").includes("allowed_ports") && props("tenki_update_egress_policy").includes("allowed_ports") && ["egress_allowed_ports", "disable_tailnet"].every((k) => props("tenki_create_sandbox").includes(k)));
+		check("removed workspace-settings tools are gone", !["luxor_get_workspace_settings", "luxor_update_workspace_settings", "luxor_get_snapshot_retention_settings", "luxor_update_snapshot_retention_settings"].some((n) => byName[n]));
+		check("update_sandbox no longer advertises idle_timeout_minutes (UpdateSession has no such field)", !props("luxor_update_sandbox").includes("idle_timeout_minutes"));
+		check("update_sandbox advertises sticky", props("luxor_update_sandbox").includes("sticky"));
+		check("list_ssh_gateways takes region/session_id, not workspace_id", props("luxor_list_ssh_gateways").includes("region") && !props("luxor_list_ssh_gateways").includes("workspace_id"));
+		check("get_download_url no longer REQUIRES session_id", !(byName["luxor_get_download_url"]?.inputSchema?.required ?? []).includes("session_id"));
+		check("get_sandbox takes a metrics window", props("luxor_get_sandbox").includes("metrics_window_seconds"));
+		check("create_sandbox advertises egress + volumes + sticky", ["egress_allow_domains", "volumes", "sticky"].every((k) => props("luxor_create_sandbox").includes(k)));
+		check("create_sandbox advertises secret_files + secret_policies + tailnet", ["secret_files", "secret_policies", "tailnet"].every((k) => props("luxor_create_sandbox").includes(k)));
+		check("list tools advertise search/states/sort_by/include_facets", ["luxor_list_sandboxes", "luxor_list_volumes", "luxor_list_templates", "luxor_list_preview_urls"].every((n) => ["search", "states", "sort_by", "include_facets"].every((k) => props(n).includes(k))));
+		check("egress policy tools advertised", ["luxor_create_egress_policy", "luxor_update_egress_policy", "luxor_get_egress_policy", "luxor_list_egress_policies", "luxor_delete_egress_policy"].every((n) => byName[n]));
+		check("update/delete egress policy REQUIRE expected_revision", ["luxor_update_egress_policy", "luxor_delete_egress_policy"].every((n) => (byName[n]?.inputSchema?.required ?? []).includes("expected_revision")));
+		check("create_sandbox advertises egress_policies + egress_intercept_https + egress_http_rules", ["egress_policies", "egress_intercept_https", "egress_http_rules"].every((k) => props("luxor_create_sandbox").includes(k)));
+		check("template build history + delete tools advertised", props("luxor_list_template_builds").includes("template_id") && props("luxor_delete_template_build").includes("build_id"));
+		check("fork_sandbox advertised with session_id (required) + count/name_prefix/wait", (byName["luxor_fork_sandbox"]?.inputSchema?.required ?? []).includes("session_id") && ["count", "name_prefix", "wait"].every((k) => props("luxor_fork_sandbox").includes(k)));
+		check("list_ci_runner_sizes advertised as a read tool", byName["luxor_list_ci_runner_sizes"]?.annotations?.readOnlyHint === true);
+		check("allowed_ports on egress policies + create_sandbox; disable_tailnet on create_sandbox", props("luxor_create_egress_policy").includes("allowed_ports") && props("luxor_update_egress_policy").includes("allowed_ports") && ["egress_allowed_ports", "disable_tailnet"].every((k) => props("luxor_create_sandbox").includes(k)));
 		check("Tailscale connection admin methods are not tools", !names.some((n) => /tailnet_(connection|default|runner)/.test(n)));
 	}
 
 	// 4) unknown tool → clean error (thrown JSON-RPC error OR isError result), not a crash
 	let unknownErr = false;
 	try {
-		const r = await client.callTool({ name: "tenki_does_not_exist", arguments: {} });
+		const r = await client.callTool({ name: "luxor_does_not_exist", arguments: {} });
 		unknownErr = r?.isError === true;
 	} catch {
 		unknownErr = true; // any clean rejection is fine — the point is no crash/hang

@@ -15,6 +15,7 @@ import { exposureFromEnv } from "../dist/exposure.js";
 import { REMOVED_TOOLS } from "../dist/removed.js";
 import { createServer } from "../dist/server.js";
 import { TOOLSET_NAMES } from "../dist/tool.js";
+import { canonicalName } from "../dist/toolNames.js";
 import { err, FakeApi, json, text } from "./fake-api.mjs";
 
 process.env.LUXOR_MCP_AUDIT = "0";
@@ -57,18 +58,18 @@ const SAMPLES = {
 	builder_spec: undefined,
 };
 const EXTRA = {
-	tenki_get_preview_url: { slug: "my-app" },
-	tenki_update_sandbox: { name: "n" },
-	tenki_update_snapshot: { name: "n" },
-	tenki_update_volume: { name: "n" },
-	tenki_update_template: { name: "n" },
-	tenki_create_template: { setup_script: "true" },
-	tenki_terminate_sandbox: { session_id: UUID },
-	tenki_make_dir: { path: "new-dir" },
-	tenki_create_egress_policy: { name: "allow-example", allow_domains: ["example.com"] },
-	tenki_update_egress_policy: { allow_domains: ["example.com"] },
-	tenki_list_template_builds: { template_id: UUID },
-	tenki_git_diff: { directory: "r" },
+	luxor_get_preview_url: { slug: "my-app" },
+	luxor_update_sandbox: { name: "n" },
+	luxor_update_snapshot: { name: "n" },
+	luxor_update_volume: { name: "n" },
+	luxor_update_template: { name: "n" },
+	luxor_create_template: { setup_script: "true" },
+	luxor_terminate_sandbox: { session_id: UUID },
+	luxor_make_dir: { path: "new-dir" },
+	luxor_create_egress_policy: { name: "allow-example", allow_domains: ["example.com"] },
+	luxor_update_egress_policy: { allow_domains: ["example.com"] },
+	luxor_list_template_builds: { template_id: UUID },
+	luxor_git_diff: { directory: "r" },
 };
 function sample(key, schema) {
 	if (SAMPLES[key] !== undefined) return SAMPLES[key];
@@ -118,7 +119,7 @@ for (const [mode, exposure] of Object.entries(MODES)) {
 				assert.equal(t.inputSchema.type, "object", t.name);
 				assert.equal(t.inputSchema.additionalProperties, false, t.name);
 				for (const k of ["anyOf", "oneOf", "allOf"]) assert.equal(k in t.inputSchema, false, `${t.name} has ${k} at its root`);
-				assert.match(t.name, /^tenki_[a-z]+(_[a-z0-9]+)*$/);
+				assert.match(t.name, /^luxor_[a-z]+(_[a-z0-9]+)*$/);
 				assert.ok(t.title && t.annotations.title === t.title, t.name);
 				assert.ok(t.description.length <= 250, `${t.name}: ${t.description.length} characters`);
 				for (const [k, p] of Object.entries(t.inputSchema.properties)) {
@@ -175,7 +176,7 @@ for (const [mode, exposure] of Object.entries(MODES)) {
 			const seen = new Set(tools.map((t) => t.name));
 			const strict = exposure.toolsets && exposure.toolsets.length < TOOLSET_NAMES.length;
 			for (const def of TOOLS) {
-				const allowed = seen.has(def.name) || def.name === "tenki_auth_status";
+				const allowed = seen.has(def.name) || def.name === "luxor_auth_status";
 				const refused = !allowed && (strict || !exposure.credentialed || (exposure.readOnly && def.kind !== "read"));
 				if (!refused) continue;
 				const r = await client.callTool({ name: def.name, arguments: {} });
@@ -204,9 +205,10 @@ describe("clients built for 0.4", () => {
 			const exposure = exposureFor(MODES[mode]);
 			for (const [name, old] of Object.entries(V04)) {
 				const tool = exposure.resolve(name);
-				if (REMOVED_TOOLS.has(name)) {
-					const { tool: other, how } = REMOVED_TOOLS.get(name);
-					assert.equal(tool, `${name} no longer exists. Use ${other} ${how}.`);
+				const current = canonicalName(name);
+				if (REMOVED_TOOLS.has(current)) {
+					const { tool: other, how } = REMOVED_TOOLS.get(current);
+					assert.equal(tool, `${current} no longer exists. Use ${other} ${how}.`);
 					const { shape } = exposure.resolve(other).input;
 					assert.ok(Object.keys(shape).some((arg) => how.includes(arg)), `${other} has no such argument: ${how}`);
 					continue;
@@ -219,17 +221,17 @@ describe("clients built for 0.4", () => {
 			}
 		});
 	}
-	test("the luxor_ spelling of a tool works too", async () => {
+	test("the old tenki_ spelling of a tool works too", async () => {
 		const { client } = await connect(api, MODES.default);
-		assert.notEqual((await client.callTool({ name: "luxor_whoami", arguments: {} })).isError, true);
+		assert.notEqual((await client.callTool({ name: "tenki_whoami", arguments: {} })).isError, true);
 		await client.close();
 	});
 });
 
 describe("denylist", () => {
 	test("a disabled tool is neither listed nor callable under any name", async () => {
-		const { client, tools } = await connect(api, config({ disabled: new Set(["tenki_exec"]) }));
-		assert.ok(!tools.some((t) => t.name === "tenki_exec"));
+		const { client, tools } = await connect(api, config({ disabled: new Set(["luxor_exec"]) }));
+		assert.ok(!tools.some((t) => t.name === "luxor_exec"));
 		for (const name of ["tenki_exec", "luxor_exec"]) assert.match(text(await client.callTool({ name, arguments: { session_id: UUID, command: "id" } })), /disabled/);
 		assert.deepEqual(api.methods(), []);
 		await client.close();
@@ -251,8 +253,8 @@ describe("denylist", () => {
 		console.error = (m) => warnings.push(m);
 		try {
 			const exposure = exposureFor(exposureFromEnv(true));
-			assert.match(exposure.resolve("tenki_update_volume").unavailable.get("size_bytes"), /disabled/);
-			assert.match(exposure.resolve("tenki_update_sandbox").unavailable.get("additional_duration_seconds"), /disabled/);
+			assert.match(exposure.resolve("luxor_update_volume").unavailable.get("size_bytes"), /disabled/);
+			assert.match(exposure.resolve("luxor_update_sandbox").unavailable.get("additional_duration_seconds"), /disabled/);
 			assert.deepEqual(warnings, []);
 		} finally {
 			console.error = original;
@@ -263,7 +265,7 @@ describe("denylist", () => {
 		const { exposureFromEnv } = await import("../dist/exposure.js");
 		process.env.LUXOR_MCP_DISABLED_TOOLS = "tenki_exec tenki_run_code;luxor_write_file,\n tenki_fork_sandbox";
 		try {
-			assert.deepEqual([...exposureFromEnv(true).disabled].sort(), ["tenki_exec", "tenki_fork_sandbox", "tenki_run_code", "tenki_write_file"]);
+			assert.deepEqual([...exposureFromEnv(true).disabled].sort(), ["luxor_exec", "luxor_fork_sandbox", "luxor_run_code", "luxor_write_file"]);
 		} finally {
 			delete process.env.LUXOR_MCP_DISABLED_TOOLS;
 		}
@@ -294,14 +296,14 @@ describe("the call log", () => {
 		const lines = [];
 		t.mock.method(console, "error", (line) => lines.push(String(line)));
 		const { client } = await connect(api, config());
-		await client.callTool({ name: "tenki_exec", arguments: { session_id: api.addSession(), command: "echo s3cret" } });
+		await client.callTool({ name: "luxor_exec", arguments: { session_id: api.addSession(), command: "echo s3cret" } });
 		return lines.filter((l) => l.includes("audit]")).join("\n");
 	};
 	for (const setting of [undefined, "", "0", "false"]) test(`is off for ${JSON.stringify(setting)}`, async (t) => assert.equal(await logged(t, setting), ""));
 	// A setting that cannot be read gets the stricter reading. Names only, never values.
 	for (const setting of ["1", "yes please"]) test(`is on for ${JSON.stringify(setting)}`, async (t) => {
 		const log = await logged(t, setting);
-		assert.match(log, /tenki_exec args=\[session_id,command\]/);
+		assert.match(log, /luxor_exec args=\[session_id,command\]/);
 		assert.doesNotMatch(log, /s3cret/);
 	});
 	test("a setting that cannot be read is reported at startup, once", (t) => {
@@ -322,7 +324,7 @@ describe("Tailscale at boot", () => {
 		const api = await FakeApi.start();
 		t.after(() => api.stop());
 		const { client } = await connect(api, config(toolsets ? { toolsets } : {}));
-		return { r: await client.callTool({ name: "tenki_create_sandbox", arguments: { tailnet } }), sent: api.of("CreateSession").length };
+		return { r: await client.callTool({ name: "luxor_create_sandbox", arguments: { tailnet } }), sent: api.of("CreateSession").length };
 	};
 	test("takes a raw auth key unless toolsets are chosen, when only what is listed is accepted", async (t) => {
 		assert.equal((await create(t, undefined, { auth_key: "tskey-x" })).sent, 1);
@@ -347,17 +349,17 @@ describe("errors help the caller recover", () => {
 	};
 	test("a misspelt argument gets the right one", async () => {
 		for (const [typed, want] of [["timeout", "timeout_seconds"], ["sessionId", "session_id"], ["max_bytes", "max_output_bytes"], ["comand", "command"], ["working_dir", ""]]) {
-			const m = await failing("tenki_exec", { session_id: UUID, command: "id", [typed]: 1 });
+			const m = await failing("luxor_exec", { session_id: UUID, command: "id", [typed]: 1 });
 			assert.match(m, want ? new RegExp(`did you mean "${want}"`) : /Accepted: /, `${typed}: ${m}`);
 		}
 	});
 	test("a missing sandbox points at the list", async () => {
-		assert.match(await failing("tenki_get_sandbox", { session_id: "11111111-1111-4111-8111-111111111111" }), /tenki_list_sandboxes/);
+		assert.match(await failing("luxor_get_sandbox", { session_id: "11111111-1111-4111-8111-111111111111" }), /luxor_list_sandboxes/);
 	});
 	test("thousands of unknown arguments are refused quickly", async () => {
 		const junk = Object.fromEntries(Array.from({ length: 80_000 }, (_, i) => [`k_${i}`, 1]));
 		const started = performance.now();
-		assert.ok((await failing("tenki_create_sandbox", junk)).length < 20_000);
+		assert.ok((await failing("luxor_create_sandbox", junk)).length < 20_000);
 		assert.ok(performance.now() - started < 1000, `${performance.now() - started}ms`);
 	});
 	test("a hint fits what failed", async () => {
@@ -371,19 +373,19 @@ describe("errors help the caller recover", () => {
 				delete api.handlers[method];
 			}
 		};
-		const create = (code, message) => failWith("CreateSession", code, message, "tenki_create_sandbox", {});
-		assert.match(await create("not_found", "snapshot not found"), /tenki_list_snapshots/);
-		assert.doesNotMatch(await create("not_found", "snapshot not found"), /tenki_list_sandboxes/);
-		assert.doesNotMatch(await create("not_found", "template not found"), /tenki_list_/);
-		assert.match(await create("resource_exhausted", "concurrent vCPU limit reached"), /tenki_get_workspace_usage/);
-		assert.doesNotMatch(await create("resource_exhausted", "spending limit reached"), /tenki_get_workspace_usage/);
-		assert.match(await failWith("ReadFile", "resource_exhausted", "file too large", "tenki_read_file", { session_id: UUID, path: "a" }), /tenki_exec, e\.g\. head/);
+		const create = (code, message) => failWith("CreateSession", code, message, "luxor_create_sandbox", {});
+		assert.match(await create("not_found", "snapshot not found"), /luxor_list_snapshots/);
+		assert.doesNotMatch(await create("not_found", "snapshot not found"), /luxor_list_sandboxes/);
+		assert.doesNotMatch(await create("not_found", "template not found"), /luxor_list_/);
+		assert.match(await create("resource_exhausted", "concurrent vCPU limit reached"), /luxor_get_workspace_usage/);
+		assert.doesNotMatch(await create("resource_exhausted", "spending limit reached"), /luxor_get_workspace_usage/);
+		assert.match(await failWith("ReadFile", "resource_exhausted", "file too large", "luxor_read_file", { session_id: UUID, path: "a" }), /luxor_exec, e\.g\. head/);
 	});
 	test("an unknown tool lists the available ones", async () => {
-		assert.match(await failing("tenki_nope", {}), /tenki_exec/);
+		assert.match(await failing("luxor_nope", {}), /luxor_exec/);
 	});
 	test("a hidden control character in output cannot reach the transcript raw", async () => {
-		const r = await client.callTool({ name: "tenki_exec", arguments: { session_id: UUID, command: "printf 'a\\033[2J\\342\\200\\256b'" } });
+		const r = await client.callTool({ name: "luxor_exec", arguments: { session_id: UUID, command: "printf 'a\\033[2J\\342\\200\\256b'" } });
 		assert.equal(r.structuredContent.stdout, "a\u001b[2J\u202eb");
 		assert.match(text(r), /a\\u001b\[2J\\u202eb/);
 	});
@@ -395,7 +397,7 @@ describe("combined tools", () => {
 	before(async () => ({ client } = await connect(api, MODES.all)));
 	after(() => client.close());
 	const call = (name, args) => client.callTool({ name, arguments: args });
-	const list = async (args) => json(await call("tenki_list_sandboxes", args));
+	const list = async (args) => json(await call("luxor_list_sandboxes", args));
 	const withSessions = (n, make) => {
 		const sessions = Array.from({ length: n }, (_, i) => ({ id: `id-${i}`, name: `s-${i}`, state: "SESSION_STATE_RUNNING", createdAt: new Date(old - i * 1000).toISOString(), ...make?.(i) }));
 		api.handlers.ListSessions = (b) => ({ sessions: sessions.slice(0, b.pageSize) });
@@ -435,14 +437,14 @@ describe("combined tools", () => {
 			api.calls.length = 0;
 			await list(args);
 			assert.ok(api.of("ListWorkspaceSandboxes").length, JSON.stringify(args));
-			assert.match(text(await call("tenki_list_sandboxes", { ...args, scope: "mine" })), /needs scope: workspace/);
+			assert.match(text(await call("luxor_list_sandboxes", { ...args, scope: "mine" })), /needs scope: workspace/);
 		}
 	});
 	test("a workspace-wide list cannot be reached when the tool for it is disabled", async () => {
-		const { client: c } = await connect(api, config({ disabled: new Set(["tenki_list_workspace_sandboxes"]) }));
+		const { client: c } = await connect(api, config({ disabled: new Set(["luxor_list_workspace_sandboxes"]) }));
 		api.calls.length = 0;
 		for (const args of [{ scope: "workspace" }, { page_token: "t" }, { include_facets: true }, { workspace_id: "w" }, { sort_by: "SNAPSHOT_STORAGE" }]) {
-			assert.equal((await c.callTool({ name: "tenki_list_sandboxes", arguments: args })).isError, true, JSON.stringify(args));
+			assert.equal((await c.callTool({ name: "luxor_list_sandboxes", arguments: args })).isError, true, JSON.stringify(args));
 		}
 		assert.deepEqual(api.methods(), []);
 		await c.close();
@@ -451,7 +453,7 @@ describe("combined tools", () => {
 		api.handlers.GetSessionMetrics = () => {
 			throw err(400, "unavailable", "metrics store down");
 		};
-		const r = json(await call("tenki_get_sandbox", { session_id: UUID, metrics_window_seconds: 60 }));
+		const r = json(await call("luxor_get_sandbox", { session_id: UUID, metrics_window_seconds: 60 }));
 		assert.equal(r.session.id, UUID);
 		assert.match(r.metricsError, /metrics store down/);
 	});
@@ -461,10 +463,10 @@ describe("combined tools", () => {
 		};
 		api.handlers = { ExtendSession: refuse, UpdateVolume: refuse };
 		const [extend, both, volume, volumeName] = await Promise.all([
-			call("tenki_update_sandbox", { session_id: UUID, additional_duration_seconds: 60 }),
-			call("tenki_update_sandbox", { session_id: UUID, additional_duration_seconds: 60, name: "n" }),
-			call("tenki_update_volume", { volume_id: "v", size_bytes: 2_097_152, name: "n" }),
-			call("tenki_update_volume", { volume_id: "v", name: "n" }),
+			call("luxor_update_sandbox", { session_id: UUID, additional_duration_seconds: 60 }),
+			call("luxor_update_sandbox", { session_id: UUID, additional_duration_seconds: 60, name: "n" }),
+			call("luxor_update_volume", { volume_id: "v", size_bytes: 2_097_152, name: "n" }),
+			call("luxor_update_volume", { volume_id: "v", name: "n" }),
 		]);
 		assert.doesNotMatch(text(extend), /were applied/);
 		assert.match(text(both), /other changes were applied/);

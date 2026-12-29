@@ -12,7 +12,7 @@ import { sessionIdSchema } from "./common.js";
  * (GitOperationRequest's buf.validate `in` list) with a string→string args map;
  * these tools give each operation typed arguments and an accurate read/write
  * classification (diff/log are reads, clone/checkout change the filesystem).
- * For any other git command (status, add, commit, push, ...) use tenki_exec.
+ * For any other git command (status, add, commit, push, ...) use luxor_exec.
  *
  * Arg keys are the ones the engine reads :
  * checkout/diff/log run `git -C <directory>` when `directory` is set — without
@@ -23,11 +23,11 @@ import { sessionIdSchema } from "./common.js";
  * git's argv without `--end-of-options`, so a value starting with `-` would be
  * parsed as an option: `git diff --output=<file>` truncates a file and
  * `git clone --upload-pack=<cmd>` runs a command. Those values are refused
- * here — which is also what keeps tenki_git_diff / tenki_git_log read-only.
+ * here — which is also what keeps luxor_git_diff / luxor_git_log read-only.
  * `path` is safe: the engine always puts it after `--`.
  */
 
-// Inline output budget, matching tenki_exec and tenki_read_file.
+// Inline output budget, matching luxor_exec and luxor_read_file.
 const MAX_OUTPUT_BYTES = 32_768;
 
 // The engine re-trims each value with Go's strings.TrimSpace, which also strips
@@ -63,7 +63,7 @@ async function gitOperation(client: TenkiClient, sessionId: string, operation: s
 		output: capped.text,
 		truncated: true,
 		totalBytes: capped.totalBytes,
-		note: `Output truncated to ${MAX_OUTPUT_BYTES} bytes. ${NARROW[operation] ?? "Run git through tenki_exec to page the full output."}`,
+		note: `Output truncated to ${MAX_OUTPUT_BYTES} bytes. ${NARROW[operation] ?? "Run git through luxor_exec to page the full output."}`,
 	});
 }
 
@@ -71,7 +71,7 @@ const pathArg = z.string().trim().min(1).optional().describe("Limit to this path
 
 export const gitTools = [
 	defineTool({
-		name: "tenki_git_clone",
+		name: "luxor_git_clone",
 		title: "Clone Git Repository",
 		toolset: "git",
 		// git refuses a non-empty target directory.
@@ -87,7 +87,7 @@ export const gitTools = [
 		run: ({ session_id, ...args }, { client }) => gitOperation(client, session_id, "clone", args),
 	}),
 	defineTool({
-		name: "tenki_git_checkout",
+		name: "luxor_git_checkout",
 		title: "Check Out Git Ref",
 		toolset: "git",
 		kind: "destructive",
@@ -101,7 +101,7 @@ export const gitTools = [
 		run: ({ session_id, ref, create, directory }, { client }) => gitOperation(client, session_id, "checkout", { ref, create: create ? "true" : undefined, directory }),
 	}),
 	defineTool({
-		name: "tenki_git_diff",
+		name: "luxor_git_diff",
 		title: "Show Git Diff",
 		toolset: "git",
 		kind: "read",
@@ -115,12 +115,12 @@ export const gitTools = [
 			directory: directorySchema,
 		},
 		async run({ session_id, ...args }, { client }) {
-			if (args.range !== undefined && (args.base !== undefined || args.head !== undefined)) throw new Error("tenki_git_diff: pass either range or base/head, not both.");
+			if (args.range !== undefined && (args.base !== undefined || args.head !== undefined)) throw new Error("luxor_git_diff: pass either range or base/head, not both.");
 			return gitOperation(client, session_id, "diff", args);
 		},
 	}),
 	defineTool({
-		name: "tenki_git_log",
+		name: "luxor_git_log",
 		title: "Show Git Log",
 		toolset: "git",
 		kind: "read",

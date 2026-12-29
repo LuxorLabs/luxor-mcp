@@ -135,12 +135,12 @@ function nextStep(e: unknown, message: string, tool: string, exposure: Exposure)
 	if (!(e instanceof ApiError)) return undefined;
 	const has = (name: string) => name !== tool && exposure.isListed(name);
 	if (e.status === 401 || e.code === "unauthenticated") return "The credential was rejected: it may be expired or revoked. Reconnect the server, or set a valid LUXOR_API_KEY and restart it.";
-	if (/outside workdir/.test(message)) return has("tenki_exec") ? "File tools only reach the sandbox home directory. Use tenki_exec for other paths." : "File tools only reach the sandbox home directory.";
-	if (/too large/i.test(message) && has("tenki_exec")) return "Read part of it with tenki_exec, e.g. head, tail or sed -n '1,200p'.";
-	if (e.code === "resource_exhausted" && /quota|concurren|storage|workspace limit/i.test(message) && has("tenki_get_workspace_usage")) return "tenki_get_workspace_usage shows current use against the limits.";
-	if (/session is not ready/.test(message) && has("tenki_resume_sandbox")) return "The sandbox is not running. If tenki_get_sandbox shows PAUSED, call tenki_resume_sandbox.";
+	if (/outside workdir/.test(message)) return has("luxor_exec") ? "File tools only reach the sandbox home directory. Use luxor_exec for other paths." : "File tools only reach the sandbox home directory.";
+	if (/too large/i.test(message) && has("luxor_exec")) return "Read part of it with luxor_exec, e.g. head, tail or sed -n '1,200p'.";
+	if (e.code === "resource_exhausted" && /quota|concurren|storage|workspace limit/i.test(message) && has("luxor_get_workspace_usage")) return "luxor_get_workspace_usage shows current use against the limits.";
+	if (/session is not ready/.test(message) && has("luxor_resume_sandbox")) return "The sandbox is not running. If luxor_get_sandbox shows PAUSED, call luxor_resume_sandbox.";
 	const missing = e.code === "not_found" ? message.slice(message.indexOf(":") + 1) : ""; // without the method name
-	if (/snapshot/i.test(missing) && has("tenki_list_snapshots")) return "tenki_list_snapshots shows the snapshots that exist.";
-	if (/session/i.test(missing) && has("tenki_list_sandboxes")) return "The sandbox may have been terminated. tenki_list_sandboxes shows the ones that exist.";
+	if (/snapshot/i.test(missing) && has("luxor_list_snapshots")) return "luxor_list_snapshots shows the snapshots that exist.";
+	if (/session/i.test(missing) && has("luxor_list_sandboxes")) return "The sandbox may have been terminated. luxor_list_sandboxes shows the ones that exist.";
 	return undefined;
 }

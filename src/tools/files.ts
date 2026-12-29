@@ -32,7 +32,7 @@ async function listDirectory(client: TenkiClient, sessionId: string, path: strin
 
 export const fileTools = [
 	defineTool({
-		name: "tenki_read_file",
+		name: "luxor_read_file",
 		title: "Read File",
 		toolset: "core",
 		kind: "read",
@@ -62,7 +62,7 @@ export const fileTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_write_file",
+		name: "luxor_write_file",
 		title: "Write File",
 		toolset: "core",
 		kind: "destructive",
@@ -71,7 +71,7 @@ export const fileTools = [
 		run: async (a, { client }) => ok(await client.writeTextFile(a.session_id, a.path, a.content)),
 	}),
 	defineTool({
-		name: "tenki_list_files",
+		name: "luxor_list_files",
 		title: "List Directory",
 		toolset: "core",
 		kind: "read",
@@ -85,7 +85,7 @@ export const fileTools = [
 		run: async (a, { client, signal }) => ok(await listDirectory(client, a.session_id, a.path ?? ".", a.include_hidden !== false, signal)),
 	}),
 	defineTool({
-		name: "tenki_get_download_url",
+		name: "luxor_get_download_url",
 		title: "Get Artifact Download URL",
 		toolset: "files",
 		kind: "read",
@@ -95,7 +95,7 @@ export const fileTools = [
 		run: async (a, { client }) => ok(await client.control("GetArtifactDownloadUrl", { artifactId: a.artifact_id })),
 	}),
 	defineTool({
-		name: "tenki_stat_path",
+		name: "luxor_stat_path",
 		title: "Get Path Info",
 		toolset: "files",
 		kind: "read",
@@ -104,7 +104,7 @@ export const fileTools = [
 		run: async (a, { client, signal }) => ok(await client.data(a.session_id, "Stat", { path: a.path }, signal)),
 	}),
 	defineTool({
-		name: "tenki_make_dir",
+		name: "luxor_make_dir",
 		title: "Create Directory",
 		toolset: "files",
 		kind: "additive",
@@ -118,7 +118,7 @@ export const fileTools = [
 		run: async (a, { client }) => ok(await client.data(a.session_id, "Mkdir", compact({ path: a.path, recursive: a.recursive || undefined, mode: a.mode }))),
 	}),
 	defineTool({
-		name: "tenki_remove_path",
+		name: "luxor_remove_path",
 		title: "Delete File or Directory",
 		toolset: "files",
 		kind: "destructive",
@@ -127,7 +127,7 @@ export const fileTools = [
 		run: async (a, { client }) => ok(await client.data(a.session_id, "Remove", compact({ path: a.path, recursive: a.recursive || undefined }))),
 	}),
 	defineTool({
-		name: "tenki_move_path",
+		name: "luxor_move_path",
 		title: "Move or Rename Path",
 		toolset: "files",
 		kind: "destructive",

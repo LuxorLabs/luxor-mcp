@@ -95,71 +95,71 @@ let B = null; // long-lived RUNNING sandbox for the illegal-transition guards
 try {
 	// ── invalid-args-fail-fast: out-of-range args → zod InvalidParams pre-network ──────
 	await h.check("invalid-args: create_sandbox cpu/memory bounds rejected pre-network", async () => {
-		await expectZodReject("tenki_create_sandbox", { cpu_cores: 0 }); // min 1
-		await expectZodReject("tenki_create_sandbox", { cpu_cores: 129 }); // max 128
-		await expectZodReject("tenki_create_sandbox", { cpu_cores: 1.5 }); // int
-		await expectZodReject("tenki_create_sandbox", { memory_mb: 127 }); // min 128
-		await expectZodReject("tenki_create_sandbox", { memory_mb: 524290 }); // max 524288
-		await expectZodReject("tenki_create_sandbox", { memory_mb: 1025 }); // must be even (2 MiB aligned)
+		await expectZodReject("luxor_create_sandbox", { cpu_cores: 0 }); // min 1
+		await expectZodReject("luxor_create_sandbox", { cpu_cores: 129 }); // max 128
+		await expectZodReject("luxor_create_sandbox", { cpu_cores: 1.5 }); // int
+		await expectZodReject("luxor_create_sandbox", { memory_mb: 127 }); // min 128
+		await expectZodReject("luxor_create_sandbox", { memory_mb: 524290 }); // max 524288
+		await expectZodReject("luxor_create_sandbox", { memory_mb: 1025 }); // must be even (2 MiB aligned)
 	});
 
 	await h.check("invalid-args: create_volume size bounds rejected pre-network (no volume created)", async () => {
-		await expectZodReject("tenki_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 1_048_575 }); // 1 under 1 MiB
-		await expectZodReject("tenki_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 107_374_182_401 }); // over 100 GiB
-		await expectZodReject("tenki_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 5_000_000.5 }); // non-int
+		await expectZodReject("luxor_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 1_048_575 }); // 1 under 1 MiB
+		await expectZodReject("luxor_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 107_374_182_401 }); // over 100 GiB
+		await expectZodReject("luxor_create_volume", { name: `qa-neg-${RUN}`, size_bytes: 5_000_000.5 }); // non-int
 	});
 
 	await h.check("invalid-args: port + preview-slug bounds rejected pre-network", async () => {
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 0 }); // positive()
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 70000, slug: "valid-slug" }); // max 65535
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "ab" }); // min 3
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "Has_Underscore" }); // regex
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "has space" }); // regex
-		await expectZodReject("tenki_expose_port", { session_id: "sess_x", port: 8080, slug: "a".repeat(64) }); // max 63
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 0 }); // positive()
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 70000, slug: "valid-slug" }); // max 65535
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 8080, slug: "ab" }); // min 3
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 8080, slug: "Has_Underscore" }); // regex
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 8080, slug: "has space" }); // regex
+		await expectZodReject("luxor_expose_port", { session_id: "sess_x", port: 8080, slug: "a".repeat(64) }); // max 63
 	});
 
 	// ── invalid-args-fail-fast: missing required → zod InvalidParams (critical: no empty-id coercion) ──
 	await h.check("invalid-args: missing required fields rejected pre-network (no empty-id coercion)", async () => {
 		// A missing session_id on terminate must NOT be coerced to "" and sent (a server could misread empty as a wildcard).
-		const term = await expectZodReject("tenki_terminate_sandbox", {});
+		const term = await expectZodReject("luxor_terminate_sandbox", {});
 		if (/"received":\s*""/.test(term)) throw new Error(`terminate coerced missing id to empty string: ${term.slice(0, 120)}`);
-		await expectZodReject("tenki_get_sandbox", {});
-		await expectZodReject("tenki_write_file", { session_id: "sess_x", path: "/home/tenki/x" }); // missing content
-		await expectZodReject("tenki_attach_volume", { session_id: "sess_x", volume_id: "vol_x" }); // missing mount_path
-		await expectZodReject("tenki_create_volume", { size_bytes: 1_048_576 }); // missing name
+		await expectZodReject("luxor_get_sandbox", {});
+		await expectZodReject("luxor_write_file", { session_id: "sess_x", path: "/home/tenki/x" }); // missing content
+		await expectZodReject("luxor_attach_volume", { session_id: "sess_x", volume_id: "vol_x" }); // missing mount_path
+		await expectZodReject("luxor_create_volume", { size_bytes: 1_048_576 }); // missing name
 	});
 
 	await h.check("invalid-args: bulk terminate empty/omitted id list rejected (.min(1), no empty→all footgun)", async () => {
-		await expectZodReject("tenki_terminate_sandbox", { session_ids: [] }); // too_small min 1
+		await expectZodReject("luxor_terminate_sandbox", { session_ids: [] }); // too_small min 1
 	});
 
 	// ── semantic-rejects: well-formed bogus ids reach the API → attributable isError ───────
 	await h.check("notfound: well-formed bogus ids return attributable isError across 5 domains", async () => {
-		await expectNotFound("tenki_get_sandbox", { session_id: "sess_000" });
-		await expectNotFound("tenki_get_volume", { volume_id: "vol_000" });
-		await expectNotFound("tenki_get_snapshot", { snapshot_id: "snap_000" });
-		await expectNotFound("tenki_get_template", { template_id: "tpl_000" });
-		await expectNotFound("tenki_get_preview_url", { preview_url_id: "prev_000" });
+		await expectNotFound("luxor_get_sandbox", { session_id: "sess_000" });
+		await expectNotFound("luxor_get_volume", { volume_id: "vol_000" });
+		await expectNotFound("luxor_get_snapshot", { snapshot_id: "snap_000" });
+		await expectNotFound("luxor_get_template", { template_id: "tpl_000" });
+		await expectNotFound("luxor_get_preview_url", { preview_url_id: "prev_000" });
 	});
 
 	await h.check("notfound: an unknown tool name lists the available ones", async () => {
-		const msg = await h.expectError("tenki_does_not_exist", {});
+		const msg = await h.expectError("luxor_does_not_exist", {});
 		if (!/Unknown tool/.test(msg)) throw new Error(`expected 'Unknown tool', got: ${msg.slice(0, 160)}`);
 	});
 
 	// ── idempotency: repeat delete of GHOST ids is a clean no-op (never provisions anything) ─
 	await h.check("idempotency: repeat delete of a ghost volume/snapshot is a clean no-op (no 5xx)", async () => {
-		for (let i = 0; i < 2; i++) await expectCleanNoOp("tenki_delete_volume", { volume_id: `vol_ghost_${RUN}` });
-		for (let i = 0; i < 2; i++) await expectCleanNoOp("tenki_delete_snapshot", { snapshot_id: `snap_ghost_${RUN}` });
+		for (let i = 0; i < 2; i++) await expectCleanNoOp("luxor_delete_volume", { volume_id: `vol_ghost_${RUN}` });
+		for (let i = 0; i < 2; i++) await expectCleanNoOp("luxor_delete_snapshot", { snapshot_id: `snap_ghost_${RUN}` });
 	});
 
 	// ── edge of core: double-terminate + ghost-id terminate are idempotent-clean ──────────
 	await h.check("idempotent terminate: double-terminate + ghost-id terminate are clean no-ops", async () => {
 		const a = await h.createSandbox({ name: `err-term-${RUN}`, wait_ready: false }); // sandbox #1 (owned + tracked)
 		if (!a.sessionId) throw new Error("create returned no session id");
-		await h.call("tenki_terminate_sandbox", { session_id: a.sessionId }); // 1st terminate → succeeds
-		await expectCleanNoOp("tenki_terminate_sandbox", { session_id: a.sessionId }); // 2nd terminate (same id) → no-op
-		await expectCleanNoOp("tenki_terminate_sandbox", { session_id: `sess_ghost_${RUN}` }); // never-existed id → no-op
+		await h.call("luxor_terminate_sandbox", { session_id: a.sessionId }); // 1st terminate → succeeds
+		await expectCleanNoOp("luxor_terminate_sandbox", { session_id: a.sessionId }); // 2nd terminate (same id) → no-op
+		await expectCleanNoOp("luxor_terminate_sandbox", { session_id: `sess_ghost_${RUN}` }); // never-existed id → no-op
 		h.resources.sandbox = h.resources.sandbox.filter((x) => x !== a.sessionId); // already gone; drop from cleanup
 	});
 
@@ -184,7 +184,7 @@ try {
 		await h.check("illegal-transition: resume a RUNNING sandbox is handled cleanly (conflict or idempotent no-op)", async () => {
 			let succeeded = false;
 			try {
-				await h.call("tenki_resume_sandbox", { session_id: B });
+				await h.call("luxor_resume_sandbox", { session_id: B });
 				succeeded = true;
 			} catch (e) {
 				const m = e?.message ?? String(e);
@@ -195,11 +195,11 @@ try {
 			}
 			if (succeeded) {
 				// Idempotent success is acceptable ONLY if it didn't mutate to a wrong state — sandbox must stay RUNNING.
-				const g = await h.call("tenki_get_sandbox", { session_id: B });
+				const g = await h.call("luxor_get_sandbox", { session_id: B });
 				const st = String((g.session ?? g).state ?? "");
 				if (!/RUNNING/i.test(st)) throw new Error(`resume-while-running left the sandbox in ${st} (wrong-state mutation)`);
 				findings.push(
-					"Tenki API semantics (not an MCP bug): tenki_resume_sandbox on a RUNNING sandbox returns a clean idempotent SUCCESS (no FailedPrecondition/conflict); the sandbox stays RUNNING. We would otherwise expect a state-conflict error here.",
+					"Tenki API semantics (not an MCP bug): luxor_resume_sandbox on a RUNNING sandbox returns a clean idempotent SUCCESS (no FailedPrecondition/conflict); the sandbox stays RUNNING. We would otherwise expect a state-conflict error here.",
 				);
 			}
 		});
@@ -208,10 +208,10 @@ try {
 		{
 			const name = "illegal-transition: pause an already-paused sandbox is handled cleanly (conflict or idempotent no-op)";
 			try {
-				await h.call("tenki_pause_sandbox", { session_id: B });
+				await h.call("luxor_pause_sandbox", { session_id: B });
 				let paused = false;
 				for (let i = 0; i < 45; i++) {
-					const g = await h.call("tenki_get_sandbox", { session_id: B });
+					const g = await h.call("luxor_get_sandbox", { session_id: B });
 					const st = String((g.session ?? g).state ?? "");
 					if (/PAUSE|SUSPEND/i.test(st)) {
 						paused = true;
@@ -225,7 +225,7 @@ try {
 				} else {
 					let succeeded = false;
 					try {
-						await h.call("tenki_pause_sandbox", { session_id: B }); // double-pause
+						await h.call("luxor_pause_sandbox", { session_id: B }); // double-pause
 						succeeded = true;
 					} catch (e) {
 						const m = e?.message ?? String(e);
@@ -234,15 +234,15 @@ try {
 						pass(name); // clean conflict / 4xx isError — the ideal outcome
 					}
 					if (succeeded) {
-						const g = await h.call("tenki_get_sandbox", { session_id: B });
+						const g = await h.call("luxor_get_sandbox", { session_id: B });
 						const st = String((g.session ?? g).state ?? "");
 						if (!/PAUSE|SUSPEND/i.test(st)) throw new Error(`double-pause left the sandbox in ${st} (wrong-state mutation)`);
 						findings.push(
-							"Tenki API semantics (not an MCP bug): tenki_pause_sandbox on an already-PAUSED sandbox returns a clean idempotent SUCCESS (no conflict); the sandbox stays PAUSED. We would otherwise expect a state-conflict error here.",
+							"Tenki API semantics (not an MCP bug): luxor_pause_sandbox on an already-PAUSED sandbox returns a clean idempotent SUCCESS (no conflict); the sandbox stays PAUSED. We would otherwise expect a state-conflict error here.",
 						);
 						pass(name);
 					}
-					await h.call("tenki_resume_sandbox", { session_id: B }).catch(() => {}); // best-effort restore for tidy teardown
+					await h.call("luxor_resume_sandbox", { session_id: B }).catch(() => {}); // best-effort restore for tidy teardown
 				}
 			} catch (e) {
 				if (isDataPlaneOutage(e)) skip(name, "control-plane transient");
@@ -256,7 +256,7 @@ try {
 
 	// ── run_code edges: env injection + surfaced non-zero exit (data-plane; exitCode is control-plane) ─
 	await h.checkData("run_code: env injected + non-zero exit surfaced (ok:false, exitCode 7)", async () => {
-		const r = await h.call("tenki_run_code", { language: "shell", code: 'printf "env-%s" "$FOO"; exit 7', env: { FOO: "bar" } });
+		const r = await h.call("luxor_run_code", { language: "shell", code: 'printf "env-%s" "$FOO"; exit 7', env: { FOO: "bar" } });
 		// exitCode + ok ride the control-plane ExecuteCommand response — assert regardless of capture health.
 		if (r.exitCode !== 7) throw new Error(`expected exitCode 7, got ${r.exitCode}: ${JSON.stringify(r).slice(0, 160)}`);
 		if (r.ok !== false) throw new Error(`expected ok:false on a non-zero exit: ${JSON.stringify(r).slice(0, 160)}`);
@@ -267,7 +267,7 @@ try {
 	});
 
 	await h.checkData("run_code: timeout_seconds bounds a long run (not a clean exit-0 'done')", async () => {
-		const r = await h.call("tenki_run_code", { language: "shell", code: "sleep 2; echo done", timeout_seconds: 1 });
+		const r = await h.call("luxor_run_code", { language: "shell", code: "sleep 2; echo done", timeout_seconds: 1 });
 		// Matrix failure condition, exactly: a bounded run must NOT come back exit-0 with 'done' after the full sleep.
 		if (r.exitCode === 0 && String(r.stdout).includes("done"))
 			throw new Error(`timeout NOT honored — ran to completion (exit 0, 'done'): ${JSON.stringify(r).slice(0, 160)}`);
@@ -280,7 +280,7 @@ try {
 		// run_code returns before its sandbox is gone, and gives it no name, so the platform makes one up.
 		const unnamed = /^[a-z]+-[a-z]+-[0-9a-f]{4}$/;
 		for (let attempt = 0; ; attempt++) {
-			const { sessions } = await h.call("tenki_list_sandboxes", { include_terminated: true, page_size: 100 });
+			const { sessions } = await h.call("luxor_list_sandboxes", { include_terminated: true, page_size: 100 });
 			const mine = sessions.filter((x) => unnamed.test(x.name) && Date.parse(x.createdAt) >= suiteStart);
 			if (!mine.length) throw new Error("no run_code sandbox found");
 			const alive = mine.filter((x) => !/TERMINAT/.test(x.state));

@@ -13,7 +13,7 @@
       "name": "tenki",
       "source": "./plugins/tenki",
       "description": "Legacy name for the luxor plugin, kept for existing installs. Install luxor instead.",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "author": { "name": "Luxor AI", "url": "https://luxor.ai" },
       "homepage": "https://github.com/LuxorLabs/luxor-mcp#readme",
       "repository": "https://github.com/LuxorLabs/luxor-mcp",

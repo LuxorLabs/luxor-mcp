@@ -43,7 +43,7 @@ export interface ToolContext {
 }
 
 export interface ToolDef<Shape extends z.ZodRawShape = z.ZodRawShape> {
-	/** Canonical `tenki_*` name; `luxor_*` is derived from it. */
+	/** Canonical `luxor_*` name; the old `tenki_*` spelling is derived from it. */
 	name: string;
 	title: string;
 	/** `legacy` tools are superseded by another tool but still in use: callable by name, never listed. */

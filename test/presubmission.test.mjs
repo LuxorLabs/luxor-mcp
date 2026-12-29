@@ -5,7 +5,7 @@
  *   - every tool has a `title` and the applicable readOnlyHint / destructiveHint
  *   - names are ≤ 64 characters; every parameter is described
  *   - read and write operations are separate tools (no operation/method switch)
- *   - responses are bounded (tenki_read_file pages, git output is capped)
+ *   - responses are bounded (luxor_read_file pages, git output is capped)
  *   - inputs are validated before the API call (git values that would be git options)
  * Runs the real server in-memory against a stubbed API client — ZERO network.
  *
@@ -69,8 +69,8 @@ class Stub {
 	check("every input parameter has a description", undocumented.length === 0, undocumented.join(","));
 
 	// Read and write operations live in separate tools.
-	check("the mixed read/write tenki_git tool is gone", !names.includes("tenki_git"));
-	check("git is split into clone/checkout/diff/log", ["tenki_git_clone", "tenki_git_checkout", "tenki_git_diff", "tenki_git_log"].every((n) => names.includes(n)));
+	check("the mixed read/write luxor_git tool is gone", !names.includes("luxor_git"));
+	check("git is split into clone/checkout/diff/log", ["luxor_git_clone", "luxor_git_checkout", "luxor_git_diff", "luxor_git_log"].every((n) => names.includes(n)));
 	const switchers = tools.filter((t) => ["operation", "method", "action"].some((k) => k in (t.inputSchema?.properties ?? {}))).map((t) => t.name);
 	check("no tool takes an operation/method/action switch", switchers.length === 0, switchers.join(","));
 
@@ -79,30 +79,30 @@ class Stub {
 	const destructive = (n) => byName[n]?.annotations?.readOnlyHint === false && byName[n]?.annotations?.destructiveHint === true;
 	const additive = (n) => byName[n]?.annotations?.readOnlyHint === false && byName[n]?.annotations?.destructiveHint === false;
 	const mustBeDestructive = [
-		"tenki_exec", "tenki_write_file", "tenki_move_path", "tenki_git_checkout",
-		"tenki_update_sandbox", "tenki_update_snapshot", "tenki_update_volume", "tenki_update_template",
-		"tenki_update_egress_policy", "tenki_update_workspace_preview_domains", "tenki_update_ssh_keys",
-		"tenki_pause_sandbox", "tenki_open_preview", "tenki_bind_preview_url",
-		"tenki_cancel_template_build", "tenki_terminate_sandbox", "tenki_remove_path", "tenki_delete_volume",
-		"tenki_build_template", // image_name publishes a new latest version of an existing reference
+		"luxor_exec", "luxor_write_file", "luxor_move_path", "luxor_git_checkout",
+		"luxor_update_sandbox", "luxor_update_snapshot", "luxor_update_volume", "luxor_update_template",
+		"luxor_update_egress_policy", "luxor_update_workspace_preview_domains", "luxor_update_ssh_keys",
+		"luxor_pause_sandbox", "luxor_open_preview", "luxor_bind_preview_url",
+		"luxor_cancel_template_build", "luxor_terminate_sandbox", "luxor_remove_path", "luxor_delete_volume",
+		"luxor_build_template", // image_name publishes a new latest version of an existing reference
 	];
 	const notDestructive = mustBeDestructive.filter((n) => !destructive(n));
 	check("tools that overwrite, modify, interrupt or delete carry destructiveHint", notDestructive.length === 0, notDestructive.join(","));
-	const mustBeAdditive = ["tenki_create_sandbox", "tenki_run_code", "tenki_fork_sandbox", "tenki_git_clone", "tenki_create_snapshot"];
+	const mustBeAdditive = ["luxor_create_sandbox", "luxor_run_code", "luxor_fork_sandbox", "luxor_git_clone", "luxor_create_snapshot"];
 	check("create/extend tools are additive (not read-only, not destructive)", mustBeAdditive.every(additive), mustBeAdditive.filter((n) => !additive(n)).join(","));
-	check("git diff/log and read_file are read-only", ["tenki_git_diff", "tenki_git_log", "tenki_read_file"].every(ro));
-	const misnamedReads = tools.filter((t) => /^tenki_(update|delete|terminate|remove|write|set)_/.test(t.name) && t.annotations.destructiveHint !== true).map((t) => t.name);
+	check("git diff/log and read_file are read-only", ["luxor_git_diff", "luxor_git_log", "luxor_read_file"].every(ro));
+	const misnamedReads = tools.filter((t) => /^luxor_(update|delete|terminate|remove|write|set)_/.test(t.name) && t.annotations.destructiveHint !== true).map((t) => t.name);
 	check("no update/delete/terminate/remove/write/set tool claims to be non-destructive", misnamedReads.length === 0, misnamedReads.join(","));
 	await client.close();
 }
 
-// 2) tenki_read_file: bounded, pageable, never splits a UTF-8 character
+// 2) luxor_read_file: bounded, pageable, never splits a UTF-8 character
 {
 	const small = Buffer.from("hello\n");
 	// 40 000 bytes: ASCII with a 3-byte character (€) straddling the 32 768 default cut.
 	const big = Buffer.concat([Buffer.alloc(32_767, "a"), Buffer.from("€"), Buffer.alloc(7_230, "b")]);
 	const client = await connect(new Stub({ "/home/tenki/small.txt": small, "/home/tenki/big.txt": big }));
-	const read = (args) => client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", ...args } });
+	const read = (args) => client.callTool({ name: "luxor_read_file", arguments: { session_id: "s1", ...args } });
 
 	const s = json(await read({ path: "/home/tenki/small.txt" }));
 	check("small file → whole content, totalBytes, no truncation fields", s.content === "hello\n" && s.totalBytes === 6 && s.truncated === undefined && s.nextOffset === undefined, JSON.stringify(s));
@@ -125,7 +125,7 @@ class Stub {
 	await client.close();
 }
 
-// 2b) tenki_read_file on binary data (runs of stray UTF-8 continuation bytes):
+// 2b) luxor_read_file on binary data (runs of stray UTF-8 continuation bytes):
 // pages must advance AND tile the file exactly — no stall, no skipped bytes.
 {
 	/** Page through a file; returns the pages' [offset, bytesReturned] and whether it reached the end. */
@@ -133,7 +133,7 @@ class Stub {
 		const pages = [];
 		let off = 0;
 		for (let i = 0; i < 50; i++) {
-			const r = json(await client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", path, offset: off, max_bytes: maxBytes } }));
+			const r = json(await client.callTool({ name: "luxor_read_file", arguments: { session_id: "s1", path, offset: off, max_bytes: maxBytes } }));
 			const start = r.offset ?? 0;
 			const len = r.bytesReturned ?? Buffer.byteLength(r.content);
 			pages.push([start, len]);
@@ -157,7 +157,7 @@ class Stub {
 		const res = await pageAll(client, p, 1024);
 		check(`binary data (${p.split("/").pop()}): pages advance and tile every byte exactly`, tiles(res), JSON.stringify(res.pages));
 	}
-	const mid = json(await client.callTool({ name: "tenki_read_file", arguments: { session_id: "s1", path: "/home/tenki/run", offset: 500, max_bytes: 1024 } }));
+	const mid = json(await client.callTool({ name: "luxor_read_file", arguments: { session_id: "s1", path: "/home/tenki/run", offset: 500, max_bytes: 1024 } }));
 	check("binary data: an offset on a stray byte is not moved", mid.offset === 500, `offset=${mid.offset}`);
 	await client.close();
 }
@@ -169,44 +169,44 @@ class Stub {
 	const sid = "22222222-2222-4222-8222-222222222222";
 	const lastGit = () => stub.calls.filter((c) => c.method === "GitOperation").at(-1)?.body;
 
-	await client.callTool({ name: "tenki_git_clone", arguments: { session_id: sid, repo: "https://github.com/octocat/Hello-World", depth: 1, directory: "/home/tenki/hw" } });
+	await client.callTool({ name: "luxor_git_clone", arguments: { session_id: sid, repo: "https://github.com/octocat/Hello-World", depth: 1, directory: "/home/tenki/hw" } });
 	let b = lastGit();
 	check("clone → operation clone, depth as string, directory passed", b?.operation === "clone" && b?.args?.repo === "https://github.com/octocat/Hello-World" && b?.args?.depth === "1" && b?.args?.directory === "/home/tenki/hw" && b?.sessionId === sid, JSON.stringify(b));
 
-	await client.callTool({ name: "tenki_git_checkout", arguments: { session_id: sid, ref: "feature", create: true, directory: "/home/tenki/hw" } });
+	await client.callTool({ name: "luxor_git_checkout", arguments: { session_id: sid, ref: "feature", create: true, directory: "/home/tenki/hw" } });
 	b = lastGit();
 	check("checkout create:true → args.create 'true' + directory", b?.operation === "checkout" && b?.args?.ref === "feature" && b?.args?.create === "true" && b?.args?.directory === "/home/tenki/hw", JSON.stringify(b));
-	await client.callTool({ name: "tenki_git_checkout", arguments: { session_id: sid, ref: "main" } });
+	await client.callTool({ name: "luxor_git_checkout", arguments: { session_id: sid, ref: "main" } });
 	b = lastGit();
 	check("checkout without create sends no create key", b?.args && !("create" in b.args) && !("directory" in b.args), JSON.stringify(b));
 
-	await client.callTool({ name: "tenki_git_diff", arguments: { session_id: sid, base: "main", head: "feature", path: "src", directory: "hw" } });
+	await client.callTool({ name: "luxor_git_diff", arguments: { session_id: sid, base: "main", head: "feature", path: "src", directory: "hw" } });
 	b = lastGit();
 	check("diff → base/head/path/directory passed", b?.operation === "diff" && b?.args?.base === "main" && b?.args?.head === "feature" && b?.args?.path === "src" && b?.args?.directory === "hw", JSON.stringify(b));
 	const before = stub.calls.length;
-	const both = await client.callTool({ name: "tenki_git_diff", arguments: { session_id: sid, range: "a..b", base: "a" } });
+	const both = await client.callTool({ name: "luxor_git_diff", arguments: { session_id: sid, range: "a..b", base: "a" } });
 	check("diff with range AND base rejected before any API call", both.isError === true && /range or base\/head/.test(text(both)) && stub.calls.length === before, text(both));
 
-	await client.callTool({ name: "tenki_git_log", arguments: { session_id: sid, max_count: 5, directory: "/home/tenki/hw" } });
+	await client.callTool({ name: "luxor_git_log", arguments: { session_id: sid, max_count: 5, directory: "/home/tenki/hw" } });
 	b = lastGit();
 	check("log → max_count as string + directory", b?.operation === "log" && b?.args?.max_count === "5" && b?.args?.directory === "/home/tenki/hw", JSON.stringify(b));
 
 	// Values the engine puts in git's argv must not be read as options:
 	// `git diff --output=<file>` truncates a file, `git clone --upload-pack=<cmd>` runs a command.
 	const optionLike = [
-		["tenki_git_diff", { range: "--output=/home/tenki/app.py" }],
-		["tenki_git_diff", { base: "--output=/home/tenki/app.py" }],
-		["tenki_git_diff", { head: "-o" }],
-		["tenki_git_log", { range: "--output=/home/tenki/app.py" }],
-		["tenki_git_log", { directory: "--output=x" }],
-		["tenki_git_clone", { repo: "--upload-pack=touch /tmp/x" }],
-		["tenki_git_clone", { repo: "https://example.com/r.git", directory: "--upload-pack=x" }],
-		["tenki_git_clone", { repo: "https://example.com/r.git", branch: "--config=x" }],
-		["tenki_git_checkout", { ref: "--orphan" }],
+		["luxor_git_diff", { range: "--output=/home/tenki/app.py" }],
+		["luxor_git_diff", { base: "--output=/home/tenki/app.py" }],
+		["luxor_git_diff", { head: "-o" }],
+		["luxor_git_log", { range: "--output=/home/tenki/app.py" }],
+		["luxor_git_log", { directory: "--output=x" }],
+		["luxor_git_clone", { repo: "--upload-pack=touch /tmp/x" }],
+		["luxor_git_clone", { repo: "https://example.com/r.git", directory: "--upload-pack=x" }],
+		["luxor_git_clone", { repo: "https://example.com/r.git", branch: "--config=x" }],
+		["luxor_git_checkout", { ref: "--orphan" }],
 		// The engine re-trims with Go's strings.TrimSpace, which strips U+0085 (NEL); JS trim() does not.
-		["tenki_git_diff", { range: "\u0085--output=/home/tenki/app.py" }],
-		["tenki_git_clone", { repo: "\u0085 --upload-pack=touch /tmp/x" }],
-		["tenki_git_checkout", { ref: " \u0085-b" }],
+		["luxor_git_diff", { range: "\u0085--output=/home/tenki/app.py" }],
+		["luxor_git_clone", { repo: "\u0085 --upload-pack=touch /tmp/x" }],
+		["luxor_git_checkout", { ref: " \u0085-b" }],
 	];
 	const beforeOpts = stub.calls.length;
 	const accepted = [];
@@ -216,23 +216,23 @@ class Stub {
 	}
 	check("option-like git values (leading '-') are rejected before any API call", accepted.length === 0 && stub.calls.length === beforeOpts, accepted.join(" | "));
 
-	// Output is capped like tenki_exec / tenki_read_file.
+	// Output is capped like luxor_exec / luxor_read_file.
 	stub.output = "x".repeat(70_000) + "€";
-	const big = json(await client.callTool({ name: "tenki_git_log", arguments: { session_id: sid, directory: "hw" } }));
+	const big = json(await client.callTool({ name: "luxor_git_log", arguments: { session_id: sid, directory: "hw" } }));
 	check("git output over 32 KiB is truncated with totalBytes and a note", big.truncated === true && big.totalBytes === 70_003 && Buffer.byteLength(big.output) === 32_768 && /max_count/.test(big.note), JSON.stringify({ ...big, output: big.output?.length }));
 	stub.output = "small";
-	const smallOut = json(await client.callTool({ name: "tenki_git_log", arguments: { session_id: sid, directory: "hw" } }));
+	const smallOut = json(await client.callTool({ name: "luxor_git_log", arguments: { session_id: sid, directory: "hw" } }));
 	check("small git output is returned unchanged with no truncation fields", smallOut.output === "small" && smallOut.truncated === undefined);
 	await client.close();
 }
 
-// 4) tenki_open_preview: any port is passed through (the API reserves only 22)
+// 4) luxor_open_preview: any port is passed through (the API reserves only 22)
 {
 	const stub = new Stub();
 	const client = await connect(stub);
 	const sid = "22222222-2222-4222-8222-222222222222";
 	for (const port of [7681, 3000]) {
-		await client.callTool({ name: "tenki_open_preview", arguments: { session_id: sid, port } });
+		await client.callTool({ name: "luxor_open_preview", arguments: { session_id: sid, port } });
 		const b = stub.calls.filter((c) => c.method === "OpenPreview").at(-1)?.body;
 		check(`open_preview sends port ${port} unchanged`, b?.port === port && b?.sessionId === sid, JSON.stringify(b));
 	}

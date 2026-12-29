@@ -9,7 +9,7 @@ const sizeBytesSchema = z.number().int().min(1_048_576).max(107_374_182_400).des
 
 export const volumeTools = [
 	defineTool({
-		name: "tenki_create_volume",
+		name: "luxor_create_volume",
 		title: "Create Volume",
 		toolset: "volumes",
 		kind: "additive",
@@ -18,7 +18,7 @@ export const volumeTools = [
 		run: async (a, { client }) => ok(await client.control("CreateVolume", { ...(await workspaceOf(client, a.workspace_id)), name: a.name, sizeBytes: a.size_bytes })),
 	}),
 	defineTool({
-		name: "tenki_get_volume",
+		name: "luxor_get_volume",
 		title: "Get Volume",
 		toolset: "volumes",
 		kind: "read",
@@ -27,7 +27,7 @@ export const volumeTools = [
 		run: async (a, { client }) => ok(await client.control("GetVolume", { volumeId: a.volume_id })),
 	}),
 	defineTool({
-		name: "tenki_list_volumes",
+		name: "luxor_list_volumes",
 		title: "List Volumes",
 		toolset: "volumes",
 		kind: "read",
@@ -49,7 +49,7 @@ export const volumeTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_update_volume",
+		name: "luxor_update_volume",
 		title: "Update Volume",
 		toolset: "volumes",
 		kind: "destructive",
@@ -61,10 +61,10 @@ export const volumeTools = [
 			clear_tags: clearTagsSchema,
 			size_bytes: sizeBytesSchema.optional(),
 		},
-		gates: { clear_tags: { unlisted: true }, size_bytes: { replaces: "tenki_resize_volume" } },
+		gates: { clear_tags: { unlisted: true }, size_bytes: { replaces: "luxor_resize_volume" } },
 		async run(a, { client }) {
 			const patch = compact({ name: a.name, ...tagsPatch(a.tags, a.clear_tags) });
-			atLeastOne("tenki_update_volume", { ...patch, size: a.size_bytes });
+			atLeastOne("luxor_update_volume", { ...patch, size: a.size_bytes });
 			let resp = a.size_bytes ? await client.control("ResizeVolume", { volumeId: a.volume_id, newSizeBytes: a.size_bytes }) : {};
 			if (filled(patch)) {
 				resp = await client.control("UpdateVolume", { volumeId: a.volume_id, ...patch }).catch((e) => {
@@ -75,7 +75,7 @@ export const volumeTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_delete_volume",
+		name: "luxor_delete_volume",
 		title: "Delete Volume",
 		toolset: "volumes",
 		kind: "destructive",
@@ -84,7 +84,7 @@ export const volumeTools = [
 		run: async (a, { client }) => ok(await client.control("DeleteVolume", { volumeId: a.volume_id })),
 	}),
 	defineTool({
-		name: "tenki_attach_volume",
+		name: "luxor_attach_volume",
 		title: "Attach Volume",
 		toolset: "volumes",
 		kind: "additive",
@@ -100,7 +100,7 @@ export const volumeTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_detach_volume",
+		name: "luxor_detach_volume",
 		title: "Detach Volume",
 		toolset: "volumes",
 		kind: "destructive",

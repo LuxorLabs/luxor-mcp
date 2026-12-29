@@ -9,7 +9,7 @@ The old `@tenkicloud/mcp` name keeps working and publishes the same code.
 ```
 "Run this Python in a fresh sandbox and tell me what it prints."
         │
-        ▼   tenki_run_code
+        ▼   luxor_run_code
    boots a microVM → runs it → returns stdout → tears it down
 ```
 
@@ -50,7 +50,7 @@ The repo doubles as a plugin marketplace. This prompts for your API key on insta
 
 If you added this marketplace before it was named `luxor`, your installs keep working as `luxor@tenki` and `tenki@tenki`. To switch to the new name, run `/plugin marketplace remove tenki` (this uninstalls its plugins and their saved API key), then add the marketplace again.
 
-The `luxor` plugin names its tools `luxor_*`; the legacy `tenki` plugin keeps `tenki_*`.
+Tools are named `luxor_*`; the legacy `tenki` plugin keeps the old `tenki_*` names.
 
 ### Use it in Claude Desktop
 
@@ -104,7 +104,7 @@ After adding the server, **start a fresh session** so the client loads it, then 
 
 If the tools don't show up, restart the client so it re-reads its config.
 
-No key yet? Start the server without one and ask the agent to check `tenki_auth_status`; it reports what to set and where. See [Auth](#auth).
+No key yet? Start the server without one and ask the agent to check `luxor_auth_status`; it reports what to set and where. See [Auth](#auth).
 
 ### Run it from a clone instead
 
@@ -129,7 +129,7 @@ Substitute `node /absolute/path/to/luxor-mcp/dist/index.js` for the `npx` comman
 | `LUXOR_MCP_READONLY`               | off                                                                | `1` allows only read tools (no create/run/delete/spend).                                                                                                                                                  |
 | `LUXOR_MCP_DISABLED_TOOLS`         | -                                                                  | Tool names to refuse, with the arguments and older tools that do the same job.                                                                                                                            |
 | `LUXOR_MCP_AUDIT`                  | off                                                                | `1` logs each call's name, argument names, outcome, time and size to stderr, never values.                                                                                                                |
-| `LUXOR_MCP_TOOL_PREFIX`            | `tenki`                                                            | `luxor` names every tool `luxor_*` instead of `tenki_*` (the `luxor` Claude Code plugin sets it). Descriptions and errors use the same names.                                                             |
+| `LUXOR_MCP_TOOL_PREFIX`            | `luxor`                                                            | `tenki` lists every tool under its old `tenki_*` name instead of `luxor_*` (the legacy `tenki` Claude Code plugin sets it). Descriptions and errors use the same names.                                   |
 | `LUXOR_MCP_TRANSPORT`              | `stdio`                                                            | `http` serves Streamable HTTP instead (see below).                                                                                                                                                        |
 | `PORT`                             | `3000`                                                             | HTTP transport port.                                                                                                                                                                                      |
 | `LUXOR_MCP_HTTP_HOST`              | `127.0.0.1`                                                        | HTTP bind host; non-loopback requires `LUXOR_MCP_HTTP_TOKEN`.                                                                                                                                             |
@@ -152,12 +152,12 @@ An agent sees **22 tools** by default (about 4,500 tokens of definitions). More 
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core`      | **Sandboxes** create · get · list · update · pause · resume · fork · terminate. **Run** exec · run_code. **Files** read_file · write_file · list_files. **Web** expose_port · list_preview_urls · delete_preview_url. **Snapshots** create · get · list · delete. **Account** whoami · get_workspace_usage |
 | `files`     | stat_path · make_dir · move_path · remove_path · get_download_url                                                                                                                                                                                                                                                           |
-| `git`       | git_clone · git_checkout · git_diff · git_log (any other git command works through `tenki_exec`)                                                                                                                                                                                                                            |
+| `git`       | git_clone · git_checkout · git_diff · git_log (any other git command works through `luxor_exec`)                                                                                                                                                                                                                            |
 | `previews`  | open_preview · get/bind/unbind_preview_url · touch_preview · resolve_preview_token                                                                                                                                                                                                                                          |
 | `snapshots` | update_snapshot · get_snapshot_download_url                                                                                                                                                                                                                                                                                 |
 | `volumes`   | create · get · list · update · delete · attach · detach                                                                                                                                                                                                                                                                     |
 | `templates` | create · get · list · update · delete · build · cancel_build · get_build · list_builds · delete_build                                                                                                                                                                                                                       |
-| `network`   | create · get · list · update · delete an egress policy; also egress rules and a saved Tailscale connection on `tenki_create_sandbox`                                                                                                                                                                                        |
+| `network`   | create · get · list · update · delete an egress policy; also egress rules and a saved Tailscale connection on `luxor_create_sandbox`                                                                                                                                                                                        |
 | `ssh`       | update_ssh_keys · issue_ssh_cert · list_ssh_gateways                                                                                                                                                                                                                                                                        |
 | `admin`     | report_sandbox_activity · list_ci_runner_sizes · get/update_workspace_preview_domains                                                                                                                                                                                                                                       |
 
@@ -170,15 +170,15 @@ claude mcp add --transport http luxor "https://mcp.luxor.ai/mcp?read_only=true"
 
 A URL can only narrow what the server's operator allows. A misspelt toolset or `read_only` value is refused, so it never leaves a connection wider than you asked for.
 
-**Upgrading from 0.4:** ten tools were removed because another one does their job (for example `tenki_extend_sandbox` is now `additional_duration_seconds` on `tenki_update_sandbox`). Calling one says what to use instead; the [CHANGELOG](CHANGELOG.md) has the list. Every other tool and argument of 0.4 still works by name, listed or not, unless you choose a toolset subset. `LUXOR_MCP_TOOLSETS=all` lists them, except `tenki_list_workspace_sandboxes` and `tenki_list_workspace_snapshots`, which are now `scope: workspace` on `tenki_list_sandboxes` and `tenki_list_snapshots`.
+**Upgrading from 0.4:** ten tools were removed because another one does their job (for example `tenki_extend_sandbox` is now `additional_duration_seconds` on `luxor_update_sandbox`). Calling one says what to use instead; the [CHANGELOG](CHANGELOG.md) has the list. Every other tool and argument of 0.4 still works by name, listed or not, unless you choose a toolset subset. `LUXOR_MCP_TOOLSETS=all` lists them, except `luxor_list_workspace_sandboxes` and `luxor_list_workspace_snapshots`, which are now `scope: workspace` on `luxor_list_sandboxes` and `luxor_list_snapshots`.
 
-Tool names use the `tenki_` prefix by default; set `LUXOR_MCP_TOOL_PREFIX=luxor` (as the `luxor` plugin does) to name them `luxor_*`. Both spellings can always be called. Unknown arguments are refused with the closest valid name, before anything is sent. A CI [parity audit](scripts/parity-audit.mjs) checks that every tool-worthy public API method has a tool and that no tool calls a method the API no longer has. See the [CHANGELOG](CHANGELOG.md) for each release.
+Tools are named `luxor_*`. Their old `tenki_*` names can still be called and still work in `LUXOR_MCP_DISABLED_TOOLS`, and `LUXOR_MCP_TOOL_PREFIX=tenki` lists them again. Update client-side permission rules or allowlists that match a tool by its exact name. Unknown arguments are refused with the closest valid name, before anything is sent. A CI [parity audit](scripts/parity-audit.mjs) checks that every tool-worthy public API method has a tool and that no tool calls a method the API no longer has. See the [CHANGELOG](CHANGELOG.md) for each release.
 
 ## Auth
 
 Set one of `LUXOR_API_KEY` or `LUXOR_AUTH_TOKEN` (`TENKI_API_KEY` / `TENKI_AUTH_TOKEN` are still accepted). When both are set, the auth token wins. The header is chosen by token prefix: `lx_…` or `tk_…` → `Authorization: Bearer`, `ory_st_…` → `X-Session-Token`, otherwise a session cookie. Override the endpoint with `LUXOR_API_ENDPOINT` (default `https://api.luxor.ai`, the same API as `https://api.tenki.cloud`).
 
-**Without a credential the server still starts**, registering only `tenki_auth_status`, so instead of an MCP client reporting an opaque "server failed to start", the agent can call that tool and get told what to set. With a credential set the tool is not listed, but can still be called by name. It reports the credential kind (API key vs session token), the endpoint, and whether a live identity probe succeeded, never the token itself. It reports status only; get a credential from the Luxor dashboard.
+**Without a credential the server still starts**, registering only `luxor_auth_status`, so instead of an MCP client reporting an opaque "server failed to start", the agent can call that tool and get told what to set. With a credential set the tool is not listed, but can still be called by name. It reports the credential kind (API key vs session token), the endpoint, and whether a live identity probe succeeded, never the token itself. It reports status only; get a credential from the Luxor dashboard.
 
 ## Host it over HTTP
 
@@ -203,7 +203,7 @@ LUXOR_MCP_TRANSPORT=http LUXOR_MCP_HTTP_HOST=0.0.0.0 PORT=3000 \
 
 Point an HTTP-capable MCP client at `/mcp`. Static-key mode uses one shared `LUXOR_API_KEY` for all callers.
 
-The HTTP server is stateless: each request carries its own credential, so clients survive a restart and any replica can answer any request. When a client disconnects or cancels, a running `tenki_exec` or `tenki_run_code` is stopped. (Cancel notifications only reach a call served by the same replica.) A hosted user can have 32 calls running at once.
+The HTTP server is stateless: each request carries its own credential, so clients survive a restart and any replica can answer any request. When a client disconnects or cancels, a running `luxor_exec` or `luxor_run_code` is stopped. (Cancel notifications only reach a call served by the same replica.) A hosted user can have 32 calls running at once.
 
 Hosted multi-tenant deployments instead use Luxor Identity's OAuth facade. The MCP server publishes RFC 9728 protected-resource metadata and exchanges each caller's access token through the private Identity service. Identity owns Hydra, validates the requested audience and scope, and issues a short-lived API delegation bound to the user, client, and workspace selected on the Luxor consent page. `tenki-mcp` has no Hydra Admin access and does not hold the delegation-signing secret.
 
@@ -211,7 +211,7 @@ Hosted multi-tenant deployments instead use Luxor Identity's OAuth facade. The M
 
 Luxor's API is **ConnectRPC**: JSON over HTTP/1.1, not REST. Every control-plane call is `POST https://api.luxor.ai/tenki.sandbox.v1.SandboxService/{Method}` with a lowerCamelCase JSON body. Commands and file I/O run on a **separate data-plane endpoint** per sandbox, over one HTTP/2 connection, authenticated with a short-lived session certificate. This server owns both transports so the tools stay one-liners.
 
-Command output: `tenki_exec` and `tenki_run_code` send the command and get its output and exit code back in one `Run` request, trimmed in the sandbox and compressed. Where HTTP/2 is not available, such as behind an HTTP proxy, they use `ExecuteCommand` and a file read instead. That happens only when the command certainly has not started, so a command never runs twice. If the connection drops halfway, you get an error that says the command may have run. Each stream is capped (32 KiB by default); past the cap you get its head and tail, and the path of the full output in the sandbox.
+Command output: `luxor_exec` and `luxor_run_code` send the command and get its output and exit code back in one `Run` request, trimmed in the sandbox and compressed. Where HTTP/2 is not available, such as behind an HTTP proxy, they use `ExecuteCommand` and a file read instead. That happens only when the command certainly has not started, so a command never runs twice. If the connection drops halfway, you get an error that says the command may have run. Each stream is capped (32 KiB by default); past the cap you get its head and tail, and the path of the full output in the sandbox.
 
 The wire details are ported from the live-verified [n8n community node](https://github.com/opencolin/n8n-nodes-tenki).
 
@@ -219,10 +219,10 @@ The wire details are ported from the live-verified [n8n community node](https://
 
 This server holds a Luxor API key and can run code + spend credits, so treat it as a capability. Full model + [CSA MCP Server Top-10](https://modelcontextprotocol-security.io/top10/server/) mapping in **[SECURITY.md](SECURITY.md)**. Quick controls:
 
-- **Least privilege:** every tool carries a title and MCP annotations: `readOnlyHint` on reads, and `destructiveHint` on every tool that can overwrite, modify, interrupt or delete existing state (only tools that create, resume, extend, attach or keep alive without changing existing state are non-destructive). Run `LUXOR_MCP_READONLY=1` (or connect with `?read_only=true`) for an inspection-only server, choose [toolsets](#tools), or use `LUXOR_MCP_DISABLED_TOOLS=tenki_run_code,…` to drop specific tools.
+- **Least privilege:** every tool carries a title and MCP annotations: `readOnlyHint` on reads, and `destructiveHint` on every tool that can overwrite, modify, interrupt or delete existing state (only tools that create, resume, extend, attach or keep alive without changing existing state are non-destructive). Run `LUXOR_MCP_READONLY=1` (or connect with `?read_only=true`) for an inspection-only server, choose [toolsets](#tools), or use `LUXOR_MCP_DISABLED_TOOLS=luxor_run_code,…` to drop specific tools.
 - **HTTP transport** is loopback-only by default and requires a bearer token to expose to a network (see [Host it over HTTP](#host-it-over-http)).
 - **Audit:** `LUXOR_MCP_AUDIT=1` logs each tool call's name, argument names and outcome to stderr. Luxor's own audit log keeps the start of each command, with recognizable secrets removed, and the names of its environment variables: pass secrets in `env`, not in `command`.
-- **Untrusted output:** `tenki_run_code`/`tenki_exec`/`tenki_read_file` return output from untrusted code; clients should treat tool results as data, not instructions.
+- **Untrusted output:** `luxor_run_code`/`luxor_exec`/`luxor_read_file` return output from untrusted code; clients should treat tool results as data, not instructions.
 
 Report vulnerabilities via a private [security advisory](https://github.com/LuxorLabs/luxor-mcp/security/advisories/new), not a public issue.
 

@@ -157,7 +157,7 @@ const createInput = {
 };
 
 const createSandbox = defineTool({
-	name: "tenki_create_sandbox",
+	name: "luxor_create_sandbox",
 	title: "Create Sandbox",
 	toolset: "core",
 	kind: "additive",
@@ -171,9 +171,9 @@ const createSandbox = defineTool({
 		egress_policies: { toolset: "network" },
 		tailnet: { toolset: "network", advertise: z.strictObject({ ...tailnetFields, connection_id: tailnetFields.connection_id.unwrap() }).optional().describe("Join a Tailscale tailnet at boot. Such a sandbox cannot be paused.") },
 		disable_tailnet: { toolset: "network" },
-		clone_repo_url: { replaces: "tenki_git_clone" },
-		volumes: { toolset: "volumes", replaces: "tenki_attach_volume" },
-		ssh_authorized_keys: { toolset: "ssh", replaces: "tenki_update_ssh_keys" },
+		clone_repo_url: { replaces: "luxor_git_clone" },
+		volumes: { toolset: "volumes", replaces: "luxor_attach_volume" },
+		ssh_authorized_keys: { toolset: "ssh", replaces: "luxor_update_ssh_keys" },
 		template_spec_id: { toolset: "templates" },
 		setup_env: { toolset: "templates" },
 		setup_secrets: { unlisted: true },
@@ -182,7 +182,7 @@ const createSandbox = defineTool({
 		secret_policies: { toolset: "templates" },
 	},
 	async run(a, { client, signal }) {
-		const tool = "tenki_create_sandbox";
+		const tool = "luxor_create_sandbox";
 		const egressPolicies = filled(a.egress_policies);
 		// Named policies are merged with the inline fields server-side, so standalone checks only apply without them.
 		const egress = egressBodyToWire(
@@ -246,7 +246,7 @@ const createSandbox = defineTool({
 	},
 });
 
-const fromScope = { replaces: "tenki_list_workspace_sandboxes" } as const;
+const fromScope = { replaces: "luxor_list_workspace_sandboxes" } as const;
 const workspaceListArgs = {
 	search: searchSchema.describe("Match name, id, snapshot or image."),
 	states: z.array(z.enum(SESSION_STATES)).max(16).optional().describe("Only these states."),
@@ -275,7 +275,7 @@ async function listWorkspaceSandboxes(client: TenkiClient, a: { workspace_id?: s
 }
 
 const listSandboxes = defineTool({
-	name: "tenki_list_sandboxes",
+	name: "luxor_list_sandboxes",
 	title: "List Sandboxes",
 	toolset: "core",
 	kind: "read",
@@ -296,8 +296,8 @@ const listSandboxes = defineTool({
 			sort_by: a.sort_by ?? (a.sort_desc === undefined ? undefined : ("CREATED_AT" as const)),
 		};
 		const workspaceOnly = [a.include_facets && "include_facets", a.workspace_id && "workspace_id", a.page_token && "page_token"].filter(Boolean);
-		if (a.scope === "mine" && workspaceOnly.length) throw new Error(`tenki_list_sandboxes: ${workspaceOnly.join(", ")} needs scope: workspace.`);
-		if (a.scope !== "workspace" && a.sort_by === "SNAPSHOT_STORAGE") throw new Error("tenki_list_sandboxes: sort_by SNAPSHOT_STORAGE needs scope: workspace.");
+		if (a.scope === "mine" && workspaceOnly.length) throw new Error(`luxor_list_sandboxes: ${workspaceOnly.join(", ")} needs scope: workspace.`);
+		if (a.scope !== "workspace" && a.sort_by === "SNAPSHOT_STORAGE") throw new Error("luxor_list_sandboxes: sort_by SNAPSHOT_STORAGE needs scope: workspace.");
 		if (a.scope === "workspace" || workspaceOnly.length) return ok(sessionRows(await listWorkspaceSandboxes(client, args), a.verbose));
 		return ok(await listOwnSandboxes(client, args));
 	},
@@ -342,12 +342,12 @@ async function listOwnSandboxes(client: TenkiClient, a: { search?: string; state
 	return { ...sessionRows({ ...resp, sessions }, a.verbose), ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
 
-const asyncSchema = z.boolean().optional().describe("Return at once and poll tenki_get_sandbox (default false).");
+const asyncSchema = z.boolean().optional().describe("Return at once and poll luxor_get_sandbox (default false).");
 
 export const sandboxTools = [
 	createSandbox,
 	defineTool({
-		name: "tenki_get_sandbox",
+		name: "luxor_get_sandbox",
 		title: "Get Sandbox",
 		toolset: "core",
 		kind: "read",
@@ -356,7 +356,7 @@ export const sandboxTools = [
 			session_id: sessionIdSchema,
 			metrics_window_seconds: z.number().int().min(60).max(2_592_000).optional().describe("Also average CPU and memory over this many recent seconds."),
 		},
-		gates: { metrics_window_seconds: { replaces: "tenki_get_sandbox_metrics" } },
+		gates: { metrics_window_seconds: { replaces: "luxor_get_sandbox_metrics" } },
 		async run(a, { client }) {
 			const [resp, usage] = await Promise.all([
 				client.control("GetSession", { sessionId: a.session_id }),
@@ -372,7 +372,7 @@ export const sandboxTools = [
 	}),
 	listSandboxes,
 	defineTool({
-		name: "tenki_update_sandbox",
+		name: "luxor_update_sandbox",
 		title: "Update Sandbox",
 		toolset: "core",
 		kind: "destructive",
@@ -386,19 +386,19 @@ export const sandboxTools = [
 			max_duration_seconds: z.number().int().positive().optional().describe("New lifetime cap. Refused on a sticky sandbox unless sticky is also given."),
 			additional_duration_seconds: z.number().int().positive().optional().describe("Extend the current lifetime by this much. The workspace limit can cut it short: check timeoutAt."),
 		},
-		gates: { clear_tags: { unlisted: true }, additional_duration_seconds: { replaces: "tenki_extend_sandbox" } },
+		gates: { clear_tags: { unlisted: true }, additional_duration_seconds: { replaces: "luxor_extend_sandbox" } },
 		async run(a, { client }) {
 			const patch = compact({ name: a.name, ...tagsPatch(a.tags, a.clear_tags), sticky: a.sticky, maxDuration: seconds(a.max_duration_seconds) });
-			atLeastOne("tenki_update_sandbox", { ...patch, extend: a.additional_duration_seconds });
+			atLeastOne("luxor_update_sandbox", { ...patch, extend: a.additional_duration_seconds });
 			if (a.additional_duration_seconds && (a.max_duration_seconds || a.sticky !== undefined)) {
-				throw new Error("tenki_update_sandbox: additional_duration_seconds cannot be combined with max_duration_seconds or sticky — both set the lifetime.");
+				throw new Error("luxor_update_sandbox: additional_duration_seconds cannot be combined with max_duration_seconds or sticky — both set the lifetime.");
 			}
 			// The API takes a cap only with an explicit sticky value. Sending false for a sticky sandbox would silently
 			// revoke that, so look first.
 			if (patch.maxDuration && patch.sticky === undefined) {
 				const current = await client.control("GetSession", { sessionId: a.session_id });
 				if ((current.session ?? current)?.sticky === true) {
-					throw new Error("tenki_update_sandbox: this sandbox is sticky, so max_duration_seconds would revoke that — pass sticky: false to apply the cap, or sticky: true to keep it uncapped.");
+					throw new Error("luxor_update_sandbox: this sandbox is sticky, so max_duration_seconds would revoke that — pass sticky: false to apply the cap, or sticky: true to keep it uncapped.");
 				}
 				patch.sticky = false;
 			}
@@ -416,11 +416,11 @@ export const sandboxTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_pause_sandbox",
+		name: "luxor_pause_sandbox",
 		title: "Pause Sandbox",
 		toolset: "core",
 		kind: "destructive",
-		description: "Save a sandbox's memory and disk and stop it, which stops compute billing. tenki_resume_sandbox continues it where it was.",
+		description: "Save a sandbox's memory and disk and stop it, which stops compute billing. luxor_resume_sandbox continues it where it was.",
 		input: { session_id: sessionIdSchema, async: asyncSchema },
 		async run(a, { client }) {
 			client.forgetCredential(a.session_id);
@@ -428,7 +428,7 @@ export const sandboxTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_resume_sandbox",
+		name: "luxor_resume_sandbox",
 		title: "Resume Sandbox",
 		toolset: "core",
 		kind: "additive",
@@ -441,14 +441,14 @@ export const sandboxTools = [
 			} catch (e) {
 				// Our deadline ends the wait, not the resume, which runs detached on the server.
 				if (!a.async && e instanceof Error && isClientAbort(e)) {
-					throw new Error(`${e.message} The sandbox may still be resuming; check tenki_get_sandbox, or call tenki_resume_sandbox again (it joins the resume in progress).`);
+					throw new Error(`${e.message} The sandbox may still be resuming; check luxor_get_sandbox, or call luxor_resume_sandbox again (it joins the resume in progress).`);
 				}
 				throw e;
 			}
 		},
 	}),
 	defineTool({
-		name: "tenki_fork_sandbox",
+		name: "luxor_fork_sandbox",
 		title: "Fork Sandbox",
 		toolset: "core",
 		kind: "additive",
@@ -470,7 +470,7 @@ export const sandboxTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_terminate_sandbox",
+		name: "luxor_terminate_sandbox",
 		title: "Terminate Sandbox",
 		toolset: "core",
 		kind: "destructive",
@@ -479,9 +479,9 @@ export const sandboxTools = [
 			session_id: sessionIdSchema.optional(),
 			session_ids: z.array(sessionIdSchema).min(1).max(100).optional().describe("Several sandbox ids."),
 		},
-		gates: { session_ids: { replaces: "tenki_terminate_sandboxes" } },
+		gates: { session_ids: { replaces: "luxor_terminate_sandboxes" } },
 		async run(a, { client }) {
-			if ((a.session_id === undefined) === (a.session_ids === undefined)) throw new Error("tenki_terminate_sandbox: pass exactly one of session_id or session_ids. Nothing was terminated.");
+			if ((a.session_id === undefined) === (a.session_ids === undefined)) throw new Error("luxor_terminate_sandbox: pass exactly one of session_id or session_ids. Nothing was terminated.");
 			for (const id of a.session_ids ?? [a.session_id!]) client.forgetCredential(id);
 			if (a.session_id) return ok(sessionAck(await client.control("TerminateSession", { sessionId: a.session_id })));
 			const { sessions, failures } = await client.control("TerminateSessions", { sessionIds: a.session_ids });
@@ -489,7 +489,7 @@ export const sandboxTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_report_sandbox_activity",
+		name: "luxor_report_sandbox_activity",
 		title: "Report Sandbox Activity",
 		toolset: "admin",
 		kind: "additive",
@@ -500,12 +500,12 @@ export const sandboxTools = [
 
 	// Superseded by an argument of the tools above.
 	defineTool({
-		name: "tenki_list_workspace_sandboxes",
+		name: "luxor_list_workspace_sandboxes",
 		title: "List Workspace Sandboxes",
 		toolset: "legacy",
-		supersededBy: "tenki_list_sandboxes",
+		supersededBy: "luxor_list_sandboxes",
 		kind: "read",
-		description: "Use tenki_list_sandboxes with scope workspace.",
+		description: "Use luxor_list_sandboxes with scope workspace.",
 		input: {
 			...workspaceListArgs,
 			include_terminated: z.boolean().optional(),
@@ -526,7 +526,7 @@ function forkFailure(e: unknown): unknown {
 		| undefined;
 	if (!(e instanceof Error)) return e;
 	if (!detail && isClientAbort(e)) {
-		e.message += " The fork may have left a snapshot (named after the prefix) and children behind; check tenki_list_snapshots and tenki_list_sandboxes.";
+		e.message += " The fork may have left a snapshot (named after the prefix) and children behind; check luxor_list_snapshots and luxor_list_sandboxes.";
 		return e;
 	}
 	if (!detail) return e;
@@ -534,7 +534,7 @@ function forkFailure(e: unknown): unknown {
 	const children = (detail.debug?.sessions ?? []).map((s) => s.id).filter(Boolean);
 	const created = snapshotId
 		? `snapshot ${snapshotId}${children.length ? ` and child sandboxes ${children.join(", ")}` : ""}`
-		: "a snapshot and possibly child sandboxes (check tenki_list_snapshots and tenki_list_sandboxes)";
+		: "a snapshot and possibly child sandboxes (check luxor_list_snapshots and luxor_list_sandboxes)";
 	e.message += ` — the fork had already created ${created}; terminate or delete them if they are not needed.`;
 	return e;
 }
