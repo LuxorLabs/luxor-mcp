@@ -9,7 +9,7 @@ const maxOutputSchema = z.number().int().min(1024).max(10_000_000).optional().de
 
 export const execTools = [
 	defineTool({
-		name: "tenki_exec",
+		name: "luxor_exec",
 		title: "Run Command in Sandbox",
 		toolset: "core",
 		kind: "destructive",
@@ -29,11 +29,11 @@ export const execTools = [
 			}),
 	}),
 	defineTool({
-		name: "tenki_run_code",
+		name: "luxor_run_code",
 		title: "Run Code in a Throwaway Sandbox",
 		toolset: "core",
 		kind: "additive",
-		description: "Run one snippet in a new sandbox that is destroyed right after, and return its exit code and output. Use tenki_create_sandbox when files, packages or state must last beyond one call.",
+		description: "Run one snippet in a new sandbox that is destroyed right after, and return its exit code and output. Use luxor_create_sandbox when files, packages or state must last beyond one call.",
 		input: {
 			language: z.enum(["shell", "python", "javascript"]).describe("Runs with sh, python3 or node."),
 			code: z.string().describe("Source to run."),

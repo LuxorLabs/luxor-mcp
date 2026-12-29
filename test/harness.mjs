@@ -110,7 +110,7 @@ export class Harness {
 
 	/** Create a sandbox and auto-track it for cleanup. */
 	async createSandbox(args = {}) {
-		const r = await this.call("tenki_create_sandbox", { cpu_cores: 1, memory_mb: 1024, max_duration_seconds: 600, idle_timeout_minutes: 5, wait_ready: false, ...args });
+		const r = await this.call("luxor_create_sandbox", { cpu_cores: 1, memory_mb: 1024, max_duration_seconds: 600, idle_timeout_minutes: 5, wait_ready: false, ...args });
 		const id = r.session?.id ?? r.session?.sessionId ?? r.sessionId;
 		this.track("sandbox", id);
 		return { ...r, sessionId: id };
@@ -152,10 +152,10 @@ export class Harness {
 	 * ("snapshot is referenced by one or more resources"), which would leak it.
 	 */
 	async cleanup() {
-		for (const id of this.resources.sandbox) await this.call("tenki_terminate_sandbox", { session_id: id }).catch(() => {});
-		for (const id of this.resources.snapshot) await this.call("tenki_delete_snapshot", { snapshot_id: id }).catch(() => {});
-		for (const id of this.resources.volume) await this.call("tenki_delete_volume", { volume_id: id }).catch(() => {});
-		for (const id of this.resources.template) await this.call("tenki_delete_template", { template_id: id }).catch(() => {});
+		for (const id of this.resources.sandbox) await this.call("luxor_terminate_sandbox", { session_id: id }).catch(() => {});
+		for (const id of this.resources.snapshot) await this.call("luxor_delete_snapshot", { snapshot_id: id }).catch(() => {});
+		for (const id of this.resources.volume) await this.call("luxor_delete_volume", { volume_id: id }).catch(() => {});
+		for (const id of this.resources.template) await this.call("luxor_delete_template", { template_id: id }).catch(() => {});
 	}
 
 	report() {

@@ -26,7 +26,7 @@ export interface ServerOptions {
 
 /**
  * Build an MCP server for `client`. A null client means no credential was
- * supplied: the server still starts, with only tenki_auth_status, because
+ * supplied: the server still starts, with only luxor_auth_status, because
  * clients report a refused start as an opaque failure.
  */
 export function createServer(client: TenkiClient | null, options: ServerOptions = {}): McpServer {

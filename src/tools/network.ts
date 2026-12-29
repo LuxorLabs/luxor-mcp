@@ -112,7 +112,7 @@ export function egressBodyToWire(tool: string, b: EgressBody, requireComplete: b
 }
 
 const policyRefSchema = z.string().min(1).describe("Policy id or name.");
-const revisionSchema = z.number().int().min(1).max(4294967295).describe("Current revision, from tenki_get_egress_policy; a stale one is refused.");
+const revisionSchema = z.number().int().min(1).max(4294967295).describe("Current revision, from luxor_get_egress_policy; a stale one is refused.");
 const ruleArgs = {
 	allow_domains: allowDomainsSchema.optional(),
 	allow_cidrs: allowCidrsSchema.optional(),
@@ -129,7 +129,7 @@ function requiredEgress(tool: string, rules: EgressBody) {
 
 export const networkTools = [
 	defineTool({
-		name: "tenki_create_egress_policy",
+		name: "luxor_create_egress_policy",
 		title: "Create Egress Policy",
 		toolset: "network",
 		kind: "additive",
@@ -140,24 +140,24 @@ export const networkTools = [
 			workspace_id: workspaceIdSchema,
 		},
 		run: async ({ name, workspace_id, ...rules }, { client }) => {
-			const egress = requiredEgress("tenki_create_egress_policy", rules);
+			const egress = requiredEgress("luxor_create_egress_policy", rules);
 			return ok(await client.control("CreateEgressPolicy", { ...(await workspaceOf(client, workspace_id)), name, egress }));
 		},
 	}),
 	defineTool({
-		name: "tenki_update_egress_policy",
+		name: "luxor_update_egress_policy",
 		title: "Replace Egress Policy",
 		toolset: "network",
 		kind: "destructive",
 		description: "Replace all rules of a saved egress policy; omitted fields are cleared. Existing sandboxes keep the rules they were created with.",
 		input: { policy_id: policyRefSchema, expected_revision: revisionSchema, ...ruleArgs, workspace_id: workspaceIdSchema },
 		run: async ({ policy_id, expected_revision, workspace_id, ...rules }, { client }) => {
-			const egress = requiredEgress("tenki_update_egress_policy", rules);
+			const egress = requiredEgress("luxor_update_egress_policy", rules);
 			return ok(await client.control("UpdateEgressPolicy", { ...(await workspaceOf(client, workspace_id)), policyId: policy_id, expectedRevision: expected_revision, egress }));
 		},
 	}),
 	defineTool({
-		name: "tenki_get_egress_policy",
+		name: "luxor_get_egress_policy",
 		title: "Get Egress Policy",
 		toolset: "network",
 		kind: "read",
@@ -166,7 +166,7 @@ export const networkTools = [
 		run: async (a, { client }) => ok(await client.control("GetEgressPolicy", { ...(await workspaceOf(client, a.workspace_id)), policyId: a.policy_id })),
 	}),
 	defineTool({
-		name: "tenki_list_egress_policies",
+		name: "luxor_list_egress_policies",
 		title: "List Egress Policies",
 		toolset: "network",
 		kind: "read",
@@ -180,7 +180,7 @@ export const networkTools = [
 			ok(await client.control("ListEgressPolicies", compact({ ...(await workspaceOf(client, a.workspace_id)), pageSize: a.page_size, cursor: a.cursor || undefined }))),
 	}),
 	defineTool({
-		name: "tenki_delete_egress_policy",
+		name: "luxor_delete_egress_policy",
 		title: "Delete Egress Policy",
 		toolset: "network",
 		kind: "destructive",

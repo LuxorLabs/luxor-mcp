@@ -50,11 +50,11 @@ const specToWire = (a: SpecArgs) =>
 
 export const templateTools = [
 	defineTool({
-		name: "tenki_create_template",
+		name: "luxor_create_template",
 		title: "Create Template",
 		toolset: "templates",
 		kind: "additive",
-		description: "Define a custom sandbox image. Pass either setup_script or builder_spec, then build it with tenki_build_template.",
+		description: "Define a custom sandbox image. Pass either setup_script or builder_spec, then build it with luxor_build_template.",
 		input: {
 			name: z.string().min(1).max(64).describe("Display name."),
 			...specArgs,
@@ -72,7 +72,7 @@ export const templateTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_get_template",
+		name: "luxor_get_template",
 		title: "Get Template",
 		toolset: "templates",
 		kind: "read",
@@ -81,7 +81,7 @@ export const templateTools = [
 		run: async (a, { client }) => ok(await client.control("GetTemplate", { templateId: a.template_id })),
 	}),
 	defineTool({
-		name: "tenki_list_templates",
+		name: "luxor_list_templates",
 		title: "List Templates",
 		toolset: "templates",
 		kind: "read",
@@ -111,7 +111,7 @@ export const templateTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_update_template",
+		name: "luxor_update_template",
 		title: "Update Template",
 		toolset: "templates",
 		kind: "destructive",
@@ -120,12 +120,12 @@ export const templateTools = [
 		gates: { clear_tags: { unlisted: true } },
 		run: async (a, { client }) => {
 			const patch = compact({ name: a.name, ...specToWire(a), ...tagsPatch(a.tags, a.clear_tags) });
-			atLeastOne("tenki_update_template", patch);
+			atLeastOne("luxor_update_template", patch);
 			return ok(await client.control("UpdateTemplate", { templateId: a.template_id, ...patch }));
 		},
 	}),
 	defineTool({
-		name: "tenki_delete_template",
+		name: "luxor_delete_template",
 		title: "Delete Template",
 		toolset: "templates",
 		kind: "destructive",
@@ -134,12 +134,12 @@ export const templateTools = [
 		run: async (a, { client }) => ok(await client.control("DeleteTemplate", compact({ templateId: a.template_id, force: a.force || undefined }))),
 	}),
 	defineTool({
-		name: "tenki_build_template",
+		name: "luxor_build_template",
 		title: "Build Template",
 		toolset: "templates",
 		// With image_name this publishes a new latest version, which changes what `workspace/name` boots.
 		kind: "destructive",
-		description: "Start building a template and return the build. Poll tenki_get_template_build until READY; a sandbox boots from its imageDigestRef.",
+		description: "Start building a template and return the build. Poll luxor_get_template_build until READY; a sandbox boots from its imageDigestRef.",
 		input: {
 			template_id: templateIdSchema,
 			image_name: z
@@ -161,7 +161,7 @@ export const templateTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_cancel_template_build",
+		name: "luxor_cancel_template_build",
 		title: "Cancel Template Build",
 		toolset: "templates",
 		kind: "destructive",
@@ -170,7 +170,7 @@ export const templateTools = [
 		run: async (a, { client }) => ok(await client.control("CancelTemplateBuild", { buildId: a.build_id })),
 	}),
 	defineTool({
-		name: "tenki_get_template_build",
+		name: "luxor_get_template_build",
 		title: "Get Template Build",
 		toolset: "templates",
 		kind: "read",
@@ -179,17 +179,17 @@ export const templateTools = [
 		run: async (a, { client }) => ok(await client.control("GetTemplateBuild", { buildId: a.build_id })),
 	}),
 	defineTool({
-		name: "tenki_list_template_builds",
+		name: "luxor_list_template_builds",
 		title: "List Template Builds",
 		toolset: "templates",
 		kind: "read",
 		description: "List a template's builds with the storage each image uses. Without active_only, a build with no deleteBlockedReason can be deleted.",
 		input: { template_id: templateIdSchema, active_only: z.boolean().optional().describe("Only builds still in progress.") },
-		gates: { active_only: { replaces: "tenki_list_active_template_builds" } },
+		gates: { active_only: { replaces: "luxor_list_active_template_builds" } },
 		run: async (a, { client }) => ok(await client.control(a.active_only ? "ListActiveTemplateBuilds" : "ListTemplateBuilds", { templateId: a.template_id })),
 	}),
 	defineTool({
-		name: "tenki_delete_template_build",
+		name: "luxor_delete_template_build",
 		title: "Delete Template Build",
 		toolset: "templates",
 		kind: "destructive",

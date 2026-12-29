@@ -223,9 +223,9 @@ try {
 	const client = new Client({ name: "oauth-http-test", version: "1.0.0" });
 	await client.connect(transport);
 	const { tools } = await client.listTools();
-	if (!tools.some((t) => t.name === "tenki_exec")) throw new Error("OAuth MCP did not list tenki_exec");
+	if (!tools.some((t) => t.name === "luxor_exec")) throw new Error("OAuth MCP did not list luxor_exec");
 	requestHeaders.set("Authorization", `Bearer ${refreshedSourceToken}`);
-	await client.callTool({ name: "tenki_get_workspace_usage", arguments: {} });
+	await client.callTool({ name: "luxor_get_workspace_usage", arguments: {} });
 	if (delegatedRequests < 2) throw new Error("tool call did not reach the backend with delegated authentication");
 	if (refreshedDelegatedRequests < 1) throw new Error("the MCP session did not adopt its refreshed API delegation");
 	if (identityExchanges < 2) throw new Error("MCP access tokens were not exchanged through Tenki Identity");

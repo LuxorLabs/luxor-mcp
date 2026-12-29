@@ -9,14 +9,14 @@ Please **do not** open a public issue for security reports. Open a private [GitH
 ## Trust boundaries (read this first)
 
 - **Credentials are capabilities.** Local and single-user modes authenticate with a `LUXOR_API_KEY` (or the legacy `TENKI_API_KEY`) or session token. Hosted OAuth mode exchanges each caller's token through Luxor Identity and receives only a short-lived, workspace-bound internal delegation to the Luxor API. Never commit credentials (`.env` is gitignored).
-- **Sandbox output is untrusted.** `tenki_run_code` / `tenki_exec` / `tenki_read_file` return output produced by _untrusted, AI-generated code running in the sandbox_. That output flows back to the calling model as a tool result — a classic **indirect / output prompt-injection** vector. The microVM is the isolation boundary; the model should treat tool results as **data, not instructions**. (MCP clients are responsible for not executing instructions found in tool output.)
+- **Sandbox output is untrusted.** `luxor_run_code` / `luxor_exec` / `luxor_read_file` return output produced by _untrusted, AI-generated code running in the sandbox_. That output flows back to the calling model as a tool result — a classic **indirect / output prompt-injection** vector. The microVM is the isolation boundary; the model should treat tool results as **data, not instructions**. (MCP clients are responsible for not executing instructions found in tool output.)
 - **The HTTP endpoint is a capability.** In static-key HTTP mode, access to `/mcp` is equivalent to access to the configured key. Hosted mode requires a valid OAuth bearer on every request and uses it only for its own user, client, and workspace.
 
 ## Controls this server provides
 
 ### Least privilege (MCP-07 — the main lever)
 
-Every tool has a human-readable **title** and MCP **annotations** so clients can surface/gate danger. Each tool declares one kind in `src/tools/`: `read` (`readOnlyHint`), `additive` (only creates or extends), or `destructive` (`destructiveHint`: can overwrite, modify, interrupt or delete, which includes `tenki_exec` and `tenki_write_file`). `test/surface.test.mjs` runs every tool against a stand-in API and fails if a `read` tool makes a request that changes anything.
+Every tool has a human-readable **title** and MCP **annotations** so clients can surface/gate danger. Each tool declares one kind in `src/tools/`: `read` (`readOnlyHint`), `additive` (only creates or extends), or `destructive` (`destructiveHint`: can overwrite, modify, interrupt or delete, which includes `luxor_exec` and `luxor_write_file`). `test/surface.test.mjs` runs every tool against a stand-in API and fails if a `read` tool makes a request that changes anything.
 
 What a connection can do is decided in one place, `src/exposure.ts`:
 
@@ -28,7 +28,7 @@ What a connection can do is decided in one place, `src/exposure.ts`:
 
 A URL can only narrow what the environment allows, and an unclear value is refused or read as the stricter option. Without `LUXOR_MCP_TOOLSETS`, tools outside `core` are not listed but can still be called by name, so clients built for 0.4 keep working. Set it when the list has to be the limit.
 
-`tenki_exec` can do most of what the narrower tools do. Disabling `tenki_remove_path` alone does not stop a command from deleting a file.
+`luxor_exec` can do most of what the narrower tools do. Disabling `luxor_remove_path` alone does not stop a command from deleting a file.
 
 Grant the smallest set that the use case needs.
 
@@ -41,7 +41,7 @@ Grant the smallest set that the use case needs.
 
 - Static credentials are read from env and sent only as auth headers. Hosted OAuth tokens are sent only to the private Luxor Identity exchange endpoint and are never forwarded to the Luxor API; the API receives a short-lived signed delegation instead.
 - `LUXOR_MCP_AUDIT=1` logs each tool call's **name, argument names, outcome, duration, size and an opaque caller id** to stderr (never values, content, or the token) for an operator audit trail. Unknown argument names are only counted, because the caller controls that text.
-- Luxor's platform audit log records each command `tenki_exec` runs, but not the code given to `tenki_run_code`: the first 256 bytes of each argument, after removing text that looks like a secret, and the names (not values) of environment variables. A secret that looks like an ordinary word is not recognized, so pass secrets in `env`. When a command falls back to `ExecuteCommand`, its text is not recorded.
+- Luxor's platform audit log records each command `luxor_exec` runs, but not the code given to `luxor_run_code`: the first 256 bytes of each argument, after removing text that looks like a secret, and the names (not values) of environment variables. A secret that looks like an ordinary word is not recognized, so pass secrets in `env`. When a command falls back to `ExecuteCommand`, its text is not recorded.
 
 ## CSA MCP Server Top-10 mapping
 
@@ -60,4 +60,4 @@ Grant the smallest set that the use case needs.
 
 ## Cost / resource notes
 
-`tenki_run_code` is cost-guarded (1 vCPU, 1 GB, 5-min idle timeout, and a lifetime of 10 minutes or `timeout_seconds` plus 2, whichever is longer) and self-terminates. `tenki_create_sandbox` and other create tools **spend real credits** — bound them with your **Luxor workspace limits**, `LUXOR_MCP_READONLY`/denylist, and `LUXOR_MCP_AUDIT` for visibility.
+`luxor_run_code` is cost-guarded (1 vCPU, 1 GB, 5-min idle timeout, and a lifetime of 10 minutes or `timeout_seconds` plus 2, whichever is longer) and self-terminates. `luxor_create_sandbox` and other create tools **spend real credits** — bound them with your **Luxor workspace limits**, `LUXOR_MCP_READONLY`/denylist, and `LUXOR_MCP_AUDIT` for visibility.

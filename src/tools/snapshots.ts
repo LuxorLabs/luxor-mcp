@@ -7,7 +7,7 @@ import { atLeastOne, clearTagsSchema, expiresAtSchema, newTagsSchema, page, page
 const snapshotIdSchema = z.string().describe("Snapshot id.");
 
 const listSnapshots = defineTool({
-	name: "tenki_list_snapshots",
+	name: "luxor_list_snapshots",
 	title: "List Snapshots",
 	toolset: "core",
 	kind: "read",
@@ -19,10 +19,10 @@ const listSnapshots = defineTool({
 		...pageArgs,
 		verbose: verboseSchema,
 	},
-	gates: { session_id: { replaces: "tenki_list_session_snapshots" }, workspace_id: { replaces: "tenki_list_workspace_snapshots" }, scope: { replaces: ["tenki_list_workspace_snapshots", "tenki_list_dangling_snapshots"] } },
+	gates: { session_id: { replaces: "luxor_list_session_snapshots" }, workspace_id: { replaces: "luxor_list_workspace_snapshots" }, scope: { replaces: ["luxor_list_workspace_snapshots", "luxor_list_dangling_snapshots"] } },
 	async run(a, { client }) {
 		const chosen = [a.session_id !== undefined, a.scope === "dangling", a.scope === "workspace" || a.workspace_id !== undefined].filter(Boolean).length;
-		if (chosen > 1) throw new Error("tenki_list_snapshots: pass only one of session_id, scope: dangling, or scope: workspace / workspace_id.");
+		if (chosen > 1) throw new Error("luxor_list_snapshots: pass only one of session_id, scope: dangling, or scope: workspace / workspace_id.");
 		const paging = compact(page(a));
 		const resp = a.session_id
 			? await client.control("ListSessionSnapshots", { sessionId: a.session_id, ...paging })
@@ -37,17 +37,17 @@ const listSnapshots = defineTool({
 
 export const snapshotTools = [
 	defineTool({
-		name: "tenki_create_snapshot",
+		name: "luxor_create_snapshot",
 		title: "Create Snapshot",
 		toolset: "core",
 		kind: "additive",
-		description: "Save a running sandbox's memory and disk, without its attached volumes, so new sandboxes can start from it with tenki_create_sandbox snapshot_id. The sandbox keeps running.",
+		description: "Save a running sandbox's memory and disk, without its attached volumes, so new sandboxes can start from it with luxor_create_sandbox snapshot_id. The sandbox keeps running.",
 		input: {
 			session_id: sessionIdSchema,
 			name: z.string().optional().describe("Display name."),
 			expires_at: expiresAtSchema,
 			store_raw_image: z.boolean().optional().describe("Also keep a downloadable raw disk image."),
-			async: z.boolean().optional().describe("Return at once and poll tenki_get_snapshot for READY (default false)."),
+			async: z.boolean().optional().describe("Return at once and poll luxor_get_snapshot for READY (default false)."),
 		},
 		run: async (a, { client }) =>
 			ok(
@@ -58,7 +58,7 @@ export const snapshotTools = [
 			),
 	}),
 	defineTool({
-		name: "tenki_get_snapshot",
+		name: "luxor_get_snapshot",
 		title: "Get Snapshot",
 		toolset: "core",
 		kind: "read",
@@ -68,7 +68,7 @@ export const snapshotTools = [
 	}),
 	listSnapshots,
 	defineTool({
-		name: "tenki_delete_snapshot",
+		name: "luxor_delete_snapshot",
 		title: "Delete Snapshot",
 		toolset: "core",
 		kind: "destructive",
@@ -80,7 +80,7 @@ export const snapshotTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_update_snapshot",
+		name: "luxor_update_snapshot",
 		title: "Update Snapshot",
 		toolset: "snapshots",
 		kind: "destructive",
@@ -96,15 +96,15 @@ export const snapshotTools = [
 		gates: { clear_tags: { unlisted: true } },
 		run: async (a, { client }) => {
 			if (a.expires_at !== undefined && a.clear_expires_at) {
-				throw new Error("tenki_update_snapshot: pass either expires_at or clear_expires_at, not both — clear would win and the new expiry would be silently dropped.");
+				throw new Error("luxor_update_snapshot: pass either expires_at or clear_expires_at, not both — clear would win and the new expiry would be silently dropped.");
 			}
 			const patch = compact({ name: a.name, expiresAt: a.expires_at, clearExpiresAt: a.clear_expires_at || undefined, ...tagsPatch(a.tags, a.clear_tags) });
-			atLeastOne("tenki_update_snapshot", patch);
+			atLeastOne("luxor_update_snapshot", patch);
 			return ok(await client.control("UpdateSnapshot", { snapshotId: a.snapshot_id, ...patch }));
 		},
 	}),
 	defineTool({
-		name: "tenki_get_snapshot_download_url",
+		name: "luxor_get_snapshot_download_url",
 		title: "Get Snapshot Download URL",
 		toolset: "snapshots",
 		kind: "read",
@@ -114,12 +114,12 @@ export const snapshotTools = [
 	}),
 
 	defineTool({
-		name: "tenki_list_workspace_snapshots",
+		name: "luxor_list_workspace_snapshots",
 		title: "List Workspace Snapshots",
 		toolset: "legacy",
-		supersededBy: "tenki_list_snapshots",
+		supersededBy: "luxor_list_snapshots",
 		kind: "read",
-		description: "Use tenki_list_snapshots with scope workspace.",
+		description: "Use luxor_list_snapshots with scope workspace.",
 		input: { workspace_id: workspaceIdSchema, ...pageArgs },
 		run: async (a, { client }) => ok(snapshotRows(await client.control("ListWorkspaceSnapshots", compact({ ...(await workspaceOf(client, a.workspace_id)), ...page(a) })))),
 	}),

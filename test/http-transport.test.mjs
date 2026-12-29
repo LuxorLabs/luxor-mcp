@@ -98,12 +98,12 @@ try {
 	check("authorized client connects over Streamable HTTP", true);
 
 	const { tools } = await client.listTools();
-	check("tools/list over HTTP lists tenki_exec", tools.some((t) => t.name === "tenki_exec"), `${tools.length}`);
+	check("tools/list over HTTP lists luxor_exec", tools.some((t) => t.name === "luxor_exec"), `${tools.length}`);
 
-	const res = await client.callTool({ name: "tenki_whoami", arguments: {} });
+	const res = await client.callTool({ name: "luxor_whoami", arguments: {} });
 	const j = JSON.parse(res.content?.find((c) => c.type === "text")?.text ?? "{}");
 	check(
-		"tools/call tenki_whoami over HTTP → authenticated",
+		"tools/call luxor_whoami over HTTP → authenticated",
 		// Any non-empty owner type counts as authenticated — enumerating the
 		// API's owner types goes stale each time it grows one.
 		typeof j.ownerType === "string" && j.ownerType.length > 0,

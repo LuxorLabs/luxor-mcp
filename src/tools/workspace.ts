@@ -6,7 +6,7 @@ import { workspaceIdSchema, workspaceOf } from "./common.js";
 
 export const workspaceTools = [
 	defineTool({
-		name: "tenki_whoami",
+		name: "luxor_whoami",
 		title: "Show Current Identity",
 		toolset: "core",
 		kind: "read",
@@ -15,7 +15,7 @@ export const workspaceTools = [
 		run: async (_a, { client }) => ok(await client.control("WhoAmI", {})),
 	}),
 	defineTool({
-		name: "tenki_get_workspace_usage",
+		name: "luxor_get_workspace_usage",
 		title: "Get Workspace Usage",
 		toolset: "core",
 		kind: "read",
@@ -24,7 +24,7 @@ export const workspaceTools = [
 		run: async (a, { client }) => ok(await client.control("GetWorkspaceSandboxUsage", await workspaceOf(client, a.workspace_id))),
 	}),
 	defineTool({
-		name: "tenki_list_ci_runner_sizes",
+		name: "luxor_list_ci_runner_sizes",
 		title: "List CI Runner Sizes",
 		toolset: "admin",
 		kind: "read",
@@ -37,7 +37,7 @@ export const workspaceTools = [
 		},
 	}),
 	defineTool({
-		name: "tenki_get_workspace_preview_domains",
+		name: "luxor_get_workspace_preview_domains",
 		title: "Get Wildcard Preview Domains",
 		toolset: "admin",
 		kind: "read",
@@ -46,11 +46,11 @@ export const workspaceTools = [
 		run: async (a, { client }) => ok(await client.control("GetWorkspacePreviewDomains", await workspaceOf(client, a.workspace_id))),
 	}),
 	defineTool({
-		name: "tenki_update_workspace_preview_domains",
+		name: "luxor_update_workspace_preview_domains",
 		title: "Update Wildcard Preview Domains",
 		toolset: "admin",
 		kind: "destructive",
-		description: "Turn wildcard preview domains on (Pro plan) or off. Off releases the certificates, so URLs that use them stop working: check tenki_get_workspace_preview_domains first.",
+		description: "Turn wildcard preview domains on (Pro plan) or off. Off releases the certificates, so URLs that use them stop working: check luxor_get_workspace_preview_domains first.",
 		input: { enabled: z.boolean().describe("Turn wildcard domains on or off."), workspace_id: workspaceIdSchema },
 		run: async (a, { client }) => ok(await client.control("UpdateWorkspacePreviewDomains", { ...(await workspaceOf(client, a.workspace_id)), enabled: a.enabled })),
 	}),

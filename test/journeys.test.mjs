@@ -42,7 +42,7 @@ async function waitRunning(sid, { budgetMs = 120000, intervalMs = 2000 } = {}) {
 	const deadline = Date.now() + budgetMs;
 	let last = "";
 	for (;;) {
-		const g = await h.call("tenki_get_sandbox", { session_id: sid });
+		const g = await h.call("luxor_get_sandbox", { session_id: sid });
 		const s = g.session ?? g;
 		last = String(s.state ?? "");
 		if (last.includes("RUNNING")) return s;
@@ -57,7 +57,7 @@ async function waitSnapshotReady(snapId, { budgetMs = 120000, intervalMs = 3000 
 	const deadline = Date.now() + budgetMs;
 	let last = "";
 	for (;;) {
-		const g = await h.call("tenki_get_snapshot", { snapshot_id: snapId });
+		const g = await h.call("luxor_get_snapshot", { snapshot_id: snapId });
 		const snap = g.snapshot ?? g;
 		last = String(snap.state ?? snap.status ?? "");
 		if (/READY|COMPLETE|AVAILABLE|ACTIVE|SUCCEED/i.test(last)) return last;
@@ -73,7 +73,7 @@ async function waitBuild(buildId, { budgetMs = 90000, intervalMs = 4000 } = {}) 
 	let build = {};
 	let state = "";
 	for (;;) {
-		const gb = await h.call("tenki_get_template_build", { build_id: buildId });
+		const gb = await h.call("luxor_get_template_build", { build_id: buildId });
 		build = gb.build ?? gb;
 		state = String(build.state ?? build.status ?? "");
 		if (/SUCCEED|SUCCESS|COMPLETE|READY|DONE|FAIL|ERROR|CANCEL/i.test(state)) return { state, build, done: true };
@@ -109,15 +109,15 @@ try {
 		await waitRunning(s.sessionId);
 
 		// buggy implementation (a-b) + a test that asserts add(2,3)==5 and prints PASS.
-		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return a - b\n" });
-		await h.call("tenki_write_file", {
+		await h.call("luxor_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return a - b\n" });
+		await h.call("luxor_write_file", {
 			session_id: s.sessionId,
 			path: "/home/tenki/test_calc.py",
 			content: 'from calc import add\nassert add(2, 3) == 5, f"got {add(2, 3)}"\nprint("PASS")\n',
 		});
 
 		// RED — the buggy add makes the assertion fail (non-zero exit from the control plane).
-		const red = await h.call("tenki_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
+		const red = await h.call("luxor_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
 		if (Number(red.exitCode) === 0) throw new Error(`expected RED (non-zero exit); got exit 0. stdout=${JSON.stringify(red.stdout)} captureError=${red.captureError ?? "-"}`);
 		if (!red.captureError && !/AssertionError|got 1|got -1/.test(String(red.stderr) + String(red.stdout))) {
 			throw new Error(`RED exited ${red.exitCode} but the failure signature is missing: stderr=${JSON.stringify(red.stderr)}`);
@@ -125,8 +125,8 @@ try {
 
 		// Fix the bug, then re-run the SAME test → GREEN. The fix changes the file's length: Python reuses bytecode
 		// when size and whole-second mtime match, and these calls can land in the same second.
-		await h.call("tenki_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return sum((a, b))\n" });
-		const green = await h.call("tenki_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
+		await h.call("luxor_write_file", { session_id: s.sessionId, path: "/home/tenki/calc.py", content: "def add(a, b):\n    return sum((a, b))\n" });
+		const green = await h.call("luxor_exec", { session_id: s.sessionId, command: "python3", args: ["/home/tenki/test_calc.py"], cwd: "/home/tenki" });
 		if (Number(green.exitCode) !== 0) throw new Error(`expected GREEN (exit 0); got exit ${green.exitCode}. stderr=${JSON.stringify(green.stderr)} captureError=${green.captureError ?? "-"}`);
 		if (!green.captureError && !String(green.stdout).includes("PASS")) {
 			throw new Error(`GREEN exit 0 but stdout missing PASS: ${JSON.stringify(green.stdout)}`);
@@ -141,10 +141,10 @@ try {
 		await waitRunning(src.sessionId);
 
 		// Write the marker BEFORE the snapshot; best-effort sync so it's on disk.
-		await h.call("tenki_write_file", { session_id: src.sessionId, path: "/home/tenki/marker.txt", content: marker });
-		await h.call("tenki_exec", { session_id: src.sessionId, command: "sh", args: ["-c", "sync"] }).catch(() => {});
+		await h.call("luxor_write_file", { session_id: src.sessionId, path: "/home/tenki/marker.txt", content: marker });
+		await h.call("luxor_exec", { session_id: src.sessionId, command: "sh", args: ["-c", "sync"] }).catch(() => {});
 
-		const cs = await h.call("tenki_create_snapshot", { session_id: src.sessionId, name: `qa-jny-snap-${runid}` });
+		const cs = await h.call("luxor_create_snapshot", { session_id: src.sessionId, name: `qa-jny-snap-${runid}` });
 		const snapId = cs.snapshot?.id ?? cs.id ?? cs.snapshotId;
 		if (!snapId) throw new Error(`create_snapshot returned no id: ${JSON.stringify(cs).slice(0, 160)}`);
 		h.track("snapshot", snapId);
@@ -155,10 +155,10 @@ try {
 		if (!dst.sessionId) throw new Error("restore dst: no session id");
 		await waitRunning(dst.sessionId);
 
-		let got = String((await h.call("tenki_read_file", { session_id: dst.sessionId, path: "/home/tenki/marker.txt" })).content ?? "");
+		let got = String((await h.call("luxor_read_file", { session_id: dst.sessionId, path: "/home/tenki/marker.txt" })).content ?? "");
 		if (!got) {
 			// read_file came back empty — disambiguate a degraded capture from a genuine miss via exec cat.
-			const ex = await h.call("tenki_exec", { session_id: dst.sessionId, command: "cat", args: ["/home/tenki/marker.txt"] });
+			const ex = await h.call("luxor_exec", { session_id: dst.sessionId, command: "cat", args: ["/home/tenki/marker.txt"] });
 			if (ex.captureError) throw new Error(`restore read degraded (data-plane): ${ex.captureError}`);
 			got = String(ex.stdout ?? "");
 		}
@@ -169,55 +169,55 @@ try {
 	// The durable-disk thesis: a file written under sandbox A's mount is readable
 	// under sandbox B's mount after A is gone. (Attach is currently BROKEN — see
 	// findings — so this red-lines at attach; the sequence is written to pass once
-	// tenki_attach_volume sends the correct nested `volume` shape.)
+	// luxor_attach_volume sends the correct nested `volume` shape.)
 	await h.checkData("persistence: volume warm-cache — attach→write(A)→detach→attach(B)→read", async () => {
-		const cv = await h.call("tenki_create_volume", { name: `qa-jny-cache-${runid}`, size_bytes: 1_048_576 });
+		const cv = await h.call("luxor_create_volume", { name: `qa-jny-cache-${runid}`, size_bytes: 1_048_576 });
 		const volId = cv.volume?.id ?? cv.id ?? cv.volumeId;
 		if (!volId) throw new Error(`create_volume returned no id: ${JSON.stringify(cv).slice(0, 160)}`);
 		h.track("volume", volId);
-		const gv = await h.call("tenki_get_volume", { volume_id: volId });
+		const gv = await h.call("luxor_get_volume", { volume_id: volId });
 		const vstate = String((gv.volume ?? gv).state ?? "");
 		if (!/AVAILABLE|READY|ACTIVE/i.test(vstate)) throw new Error(`volume not available after create: ${vstate}`);
 
 		const A = await h.createSandbox({ name: `qa-jny-volA-${runid}`, cpu_cores: 1, memory_mb: 1024 });
 		await waitRunning(A.sessionId);
 
-		// Attach the volume into A. tenki_attach_volume currently rejects with a
+		// Attach the volume into A. luxor_attach_volume currently rejects with a
 		// 400 (sends volumeId; API requires nested volume{volumeId,mountPath}).
 		try {
-			await h.call("tenki_attach_volume", { session_id: A.sessionId, volume_id: volId, mount_path: "/mnt/cache" });
+			await h.call("luxor_attach_volume", { session_id: A.sessionId, volume_id: volId, mount_path: "/mnt/cache" });
 		} catch (e) {
 			if (/value is required|invalid_argument|AttachVolume failed/i.test(e.message)) {
-				throw new Error(`tenki_attach_volume rejected valid input — REAL BUG: request sends {sessionId,volumeId,mountPath}, but AttachVolume requires a nested volume{volumeId,mountPath}. Underlying: ${e.message}`);
+				throw new Error(`luxor_attach_volume rejected valid input — REAL BUG: request sends {sessionId,volumeId,mountPath}, but AttachVolume requires a nested volume{volumeId,mountPath}. Underlying: ${e.message}`);
 			}
 			throw e; // a network/other error keeps its own classification
 		}
 
 		// Write THROUGH the mount (write_file is rooted at /home/tenki, so use exec for /mnt).
-		const w = await h.call("tenki_exec", { session_id: A.sessionId, command: "sh", args: ["-c", `echo warm-${runid} > /mnt/cache/warm.txt && sync`] });
+		const w = await h.call("luxor_exec", { session_id: A.sessionId, command: "sh", args: ["-c", `echo warm-${runid} > /mnt/cache/warm.txt && sync`] });
 		if (Number(w.exitCode) !== 0 && !w.captureError) throw new Error(`write-through failed: exit ${w.exitCode} stderr=${JSON.stringify(w.stderr)}`);
 
 		// delete-while-attached must be rejected (VolumeInUse; delete_volume has no force).
-		const inUse = await h.call("tenki_delete_volume", { volume_id: volId }).then(() => "NO-ERROR").catch((e) => e.message);
+		const inUse = await h.call("luxor_delete_volume", { volume_id: volId }).then(() => "NO-ERROR").catch((e) => e.message);
 		if (inUse === "NO-ERROR") throw new Error("delete_volume succeeded while the volume was attached (expected VolumeInUse)");
 
-		await h.call("tenki_detach_volume", { session_id: A.sessionId, volume_id: volId });
-		await h.call("tenki_terminate_sandbox", { session_id: A.sessionId }).catch(() => {});
+		await h.call("luxor_detach_volume", { session_id: A.sessionId, volume_id: volId });
+		await h.call("luxor_terminate_sandbox", { session_id: A.sessionId }).catch(() => {});
 		h.resources.sandbox = h.resources.sandbox.filter((x) => x !== A.sessionId);
 
 		// New sandbox B, re-attach the SAME volume, read the file A wrote.
 		const B = await h.createSandbox({ name: `qa-jny-volB-${runid}`, cpu_cores: 1, memory_mb: 1024 });
 		await waitRunning(B.sessionId);
-		await h.call("tenki_attach_volume", { session_id: B.sessionId, volume_id: volId, mount_path: "/mnt/cache" });
-		const r = await h.call("tenki_exec", { session_id: B.sessionId, command: "sh", args: ["-c", "cat /mnt/cache/warm.txt"] });
+		await h.call("luxor_attach_volume", { session_id: B.sessionId, volume_id: volId, mount_path: "/mnt/cache" });
+		const r = await h.call("luxor_exec", { session_id: B.sessionId, command: "sh", args: ["-c", "cat /mnt/cache/warm.txt"] });
 		if (r.captureError) throw new Error(`warm-cache read degraded (data-plane): ${r.captureError}`);
 		if (!String(r.stdout).includes(`warm-${runid}`)) throw new Error(`warm-cache MISS: B did not read A's write. stdout=${JSON.stringify(r.stdout)}`);
-		await h.call("tenki_detach_volume", { session_id: B.sessionId, volume_id: volId }).catch(() => {});
+		await h.call("luxor_detach_volume", { session_id: B.sessionId, volume_id: volId }).catch(() => {});
 	});
 
 	// ── Journey 4a: template → build → addressable (control-plane, reliable) ─────
 	await h.check("runtimes: template create → build → addressable (buildId + get-build + list-active)", async () => {
-		const ct = await h.call("tenki_create_template", {
+		const ct = await h.call("luxor_create_template", {
 			name: `qa-jny-tmpl-${runid}`,
 			setup_script: "echo provision",
 			cpu_cores: 1,
@@ -231,15 +231,15 @@ try {
 
 		// NOTE: image_name is intentionally omitted — the API rejects it on an untyped
 		// setup_script template ("image_name requires a typed template"). See findings.
-		const bt = await h.call("tenki_build_template", { template_id: tmplId });
+		const bt = await h.call("luxor_build_template", { template_id: tmplId });
 		buildId = bt.build?.id ?? bt.buildId ?? bt.id;
 		if (!buildId) throw new Error(`build_template returned no build id: ${JSON.stringify(bt).slice(0, 200)}`);
 
-		const gb = await h.call("tenki_get_template_build", { build_id: buildId });
+		const gb = await h.call("luxor_get_template_build", { build_id: buildId });
 		const st = String((gb.build ?? gb).state ?? "");
 		if (!st) throw new Error(`get_template_build returned no state: ${JSON.stringify(gb).slice(0, 200)}`);
 
-		const la = await h.call("tenki_list_template_builds", { template_id: tmplId, active_only: true });
+		const la = await h.call("luxor_list_template_builds", { template_id: tmplId, active_only: true });
 		if (!JSON.stringify(la).includes(buildId)) throw new Error(`build ${buildId} not present in the active builds`);
 	});
 
@@ -252,14 +252,14 @@ try {
 				record("skip", bootName, `template build did not finish within ~90s (last state: ${state}) — SLOW/async build, not a failure`);
 			} else if (/SUCCEED|SUCCESS|COMPLETE|READY|DONE/i.test(state)) {
 				try {
-					const ref = bootRefFrom(build) ?? bootRefFrom(await h.call("tenki_get_template", { template_id: tmplId }));
+					const ref = bootRefFrom(build) ?? bootRefFrom(await h.call("luxor_get_template", { template_id: tmplId }));
 					if (!ref) {
 						record("skip", bootName, `build reached ${state} but no bootable image-ref field was found on the build/template (verification gap — field name unknown)`);
 					} else {
 						const bootArgs = /snapshot/i.test(ref.kind) ? { snapshot_id: ref.ref } : { image: ref.ref };
 						const dst = await h.createSandbox({ name: `qa-jny-tboot-${runid}`, ...bootArgs });
 						await waitRunning(dst.sessionId);
-						const ex = await h.call("tenki_exec", { session_id: dst.sessionId, command: "sh", args: ["-c", "echo warm"] });
+						const ex = await h.call("luxor_exec", { session_id: dst.sessionId, command: "sh", args: ["-c", "echo warm"] });
 						if (ex.captureError) record("skip", bootName, `booted from ${ref.kind}=${ref.ref} but exec capture degraded (data-plane): ${ex.captureError}`);
 						else if (!String(ex.stdout).includes("warm")) record("fail", bootName, `booted from ${ref.kind} but exec produced unexpected stdout: ${JSON.stringify(ex.stdout)}`);
 						else record("pass", bootName, undefined);
@@ -279,7 +279,7 @@ try {
 			record("fail", bootName, e.message);
 		} finally {
 			// Bound cost: cancel the build if it is still running.
-			await h.call("tenki_cancel_template_build", { build_id: buildId }).catch(() => {});
+			await h.call("luxor_cancel_template_build", { build_id: buildId }).catch(() => {});
 		}
 	}
 } catch (e) {
@@ -287,9 +287,9 @@ try {
 } finally {
 	// Template-specific teardown FIRST (force-delete cascades the build; it may have
 	// dependents that the harness's non-force delete_template can't remove).
-	if (buildId) await h.call("tenki_cancel_template_build", { build_id: buildId }).catch(() => {});
+	if (buildId) await h.call("luxor_cancel_template_build", { build_id: buildId }).catch(() => {});
 	if (tmplId) {
-		await h.call("tenki_delete_template", { template_id: tmplId, force: true }).catch(() => {});
+		await h.call("luxor_delete_template", { template_id: tmplId, force: true }).catch(() => {});
 		h.resources.template = h.resources.template.filter((x) => x !== tmplId);
 	}
 
@@ -299,12 +299,12 @@ try {
 	// would leak the restore snapshot as dangling. So terminate every tracked
 	// sandbox first, then delete tracked snapshots (short retry while the reference
 	// clears), and only then hand off to the harness cleanup for the rest.
-	for (const id of h.resources.sandbox) await h.call("tenki_terminate_sandbox", { session_id: id }).catch(() => {});
+	for (const id of h.resources.sandbox) await h.call("luxor_terminate_sandbox", { session_id: id }).catch(() => {});
 	if (h.resources.snapshot.length) {
 		await sleep(4000);
 		for (const id of [...h.resources.snapshot]) {
 			for (let i = 0; i < 5; i++) {
-				const res = await h.call("tenki_delete_snapshot", { snapshot_id: id }).then(() => "OK").catch((e) => e.message ?? String(e));
+				const res = await h.call("luxor_delete_snapshot", { snapshot_id: id }).then(() => "OK").catch((e) => e.message ?? String(e));
 				if (res === "OK") {
 					h.resources.snapshot = h.resources.snapshot.filter((x) => x !== id);
 					break;

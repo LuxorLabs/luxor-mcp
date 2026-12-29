@@ -115,8 +115,8 @@ function build(config: ExposureConfig): Exposure {
 	const blocked = (def: ToolDef): string | undefined => {
 		if (config.disabled.has(def.name) || (def.supersededBy && config.disabled.has(def.supersededBy))) return `${def.name} is disabled on this server.`;
 		if (config.readOnly && def.kind !== "read") return `${def.name} changes state and this connection is read-only.`;
-		if (!config.credentialed && def.name !== "tenki_auth_status") return `No credential is configured, so only tenki_auth_status works. Set LUXOR_API_KEY and restart the server.`;
-		if (!strict || def.name === "tenki_auth_status") return undefined;
+		if (!config.credentialed && def.name !== "luxor_auth_status") return `No credential is configured, so only luxor_auth_status works. Set LUXOR_API_KEY and restart the server.`;
+		if (!strict || def.name === "luxor_auth_status") return undefined;
 		if (def.toolset === "legacy") return `${def.name} is superseded and not available when toolsets are chosen explicitly.`;
 		return enabled(def.toolset) ? undefined : `${def.name} is in the "${def.toolset}" toolset, which is not enabled. ${ENABLE_HINT}.`;
 	};
@@ -149,7 +149,7 @@ function build(config: ExposureConfig): Exposure {
 			if (advertisedArg(gate)) advertised[key] = gate?.advertise ?? schema;
 		}
 		tools.set(def.name, { def, input: z.strictObject(accepted as z.ZodRawShape), unavailable });
-		const isListed = def.name === "tenki_auth_status" ? !config.credentialed : def.toolset !== "legacy" && enabled(def.toolset);
+		const isListed = def.name === "luxor_auth_status" ? !config.credentialed : def.toolset !== "legacy" && enabled(def.toolset);
 		if (isListed) listed.push(toTool(def, z.strictObject(advertised as z.ZodRawShape)));
 	}
 	const names = new Set(listed.map((t) => canonicalName(t.name)));

@@ -25,13 +25,13 @@ import { toolName } from "./toolNames.js";
 // A missing credential is NOT fatal: exiting here is reported by MCP clients as
 // an opaque "server failed to start" with stderr usually swallowed, leaving the
 // user with no idea a token is needed. Instead the server boots with only
-// tenki_auth_status registered (see createServer), so an agent can ask what is
+// luxor_auth_status registered (see createServer), so an agent can ask what is
 // wrong and relay the fix.
 const token = readEnv("AUTH_TOKEN", "API_KEY");
 const oauthHttp = Boolean(readEnv("MCP_OAUTH_ISSUER"));
 if (!token && !oauthHttp) {
 	console.error(
-		`tenki-mcp: no credential, starting in unauthenticated mode (only ${toolName("tenki_auth_status")} is available). ` +
+		`tenki-mcp: no credential, starting in unauthenticated mode (only ${toolName("luxor_auth_status")} is available). ` +
 			"Set LUXOR_API_KEY (lx_…) or LUXOR_AUTH_TOKEN (ory_st_…) in the server's env and restart " +
 			"(TENKI_API_KEY / TENKI_AUTH_TOKEN still work as the legacy fallback), " +
 			"e.g. claude mcp add luxor --env LUXOR_API_KEY=lx_… -- npx -y @luxorai/mcp",

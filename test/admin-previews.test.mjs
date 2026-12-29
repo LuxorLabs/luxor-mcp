@@ -110,7 +110,7 @@ async function bootSandbox(args) {
 	if (!s.sessionId) throw new Error(`create returned no id: ${JSON.stringify(s).slice(0, 120)}`);
 	const deadline = Date.now() + 120000;
 	for (;;) {
-		const g = await h.call("tenki_get_sandbox", { session_id: s.sessionId });
+		const g = await h.call("luxor_get_sandbox", { session_id: s.sessionId });
 		const st = String(deepFind(g, "state") ?? "");
 		if (st.includes("RUNNING")) return s.sessionId;
 		if (/TERMINATED|ERROR|FAILED/.test(st)) throw new Error(`sandbox ${s.sessionId} entered ${st}`);
@@ -124,25 +124,25 @@ let inboundSid; // shared allow_inbound sandbox reused by ssh + preview checks
 const previewsToClean = []; // { slug, id? } — deleted in finally if the lifecycle didn't
 const portsToClean = []; // { session_id, port }: their URLs are deleted in finally if left behind
 async function deletePortUrls({ session_id, port }) {
-	const { previewUrls = [] } = await h.call("tenki_list_preview_urls", { session_id });
-	for (const u of previewUrls.filter((u) => u.port === port)) await h.call("tenki_delete_preview_url", { preview_url_id: u.id });
+	const { previewUrls = [] } = await h.call("luxor_list_preview_urls", { session_id });
+	for (const u of previewUrls.filter((u) => u.port === port)) await h.call("luxor_delete_preview_url", { preview_url_id: u.id });
 }
 const findings = [];
 
 try {
 	// ── health gate: identity + the three side-effect-free admin reads ──────────────
 	await h.check("admin: whoami + workspace usage (control-plane health gate)", async () => {
-		const who = await h.call("tenki_whoami", {});
+		const who = await h.call("luxor_whoami", {});
 		if (!who || (who.ownerType === undefined && !Array.isArray(who.workspaces)))
 			throw new Error(`whoami malformed: ${JSON.stringify(who).slice(0, 120)}`);
-		const usage = await h.call("tenki_get_workspace_usage", {});
+		const usage = await h.call("luxor_get_workspace_usage", {});
 		if (!usage || typeof usage !== "object") throw new Error("workspace usage not an object");
 	});
 
 	// ── ssh: gateways live on a SEPARATE ConnectRPC service (SSHGatewayClientService) ─
 	await h.check("ssh: list_ssh_gateways (alternate-service routing)", async () => {
 		try {
-			const r = await h.call("tenki_list_ssh_gateways", {});
+			const r = await h.call("luxor_list_ssh_gateways", {});
 			if (r === undefined || r === null || typeof r !== "object")
 				throw new Error(`malformed gateways payload: ${JSON.stringify(r).slice(0, 80)}`);
 		} catch (e) {
@@ -151,7 +151,7 @@ try {
 			// gateway provisioned on a vanilla workspace). That satisfies the wire-contract
 			// bar (method name + alternate-service routing proven); flag it, don't hard-fail.
 			if (/failed \(\d|404|501|unimplemented|not.?found|not yet|permission|unavailable/i.test(m)) {
-				findings.push(`tenki_list_ssh_gateways returned a specific server error (alternate-service routing reached; provisioning/API gap, not a client crash): ${m.slice(0, 160)}`);
+				findings.push(`luxor_list_ssh_gateways returned a specific server error (alternate-service routing reached; provisioning/API gap, not a client crash): ${m.slice(0, 160)}`);
 				return;
 			}
 			throw e; // a client-side zod/transport crash is a real failure
@@ -167,19 +167,19 @@ try {
 	// ── ssh: set authorized_keys on a running sandbox (explicit target, dies with VM) ─
 	await h.check("ssh: update_ssh_keys replaces authorized_keys on the sandbox", async () => {
 		if (!inboundSid) throw new Error("no inbound sandbox (create step failed)");
-		const r = await h.call("tenki_update_ssh_keys", { session_id: inboundSid, public_keys: [TEST_SSH_PUBKEY] });
+		const r = await h.call("luxor_update_ssh_keys", { session_id: inboundSid, public_keys: [TEST_SSH_PUBKEY] });
 		if (r === undefined || r === null) throw new Error("no response from update_ssh_keys");
 	});
 
 	await h.check("ssh: issue_ssh_cert wire-contract (signed cert OR specific gateway error)", async () => {
 		if (!inboundSid) throw new Error("no inbound sandbox (create step failed)");
 		try {
-			const r = await h.call("tenki_issue_ssh_cert", { session_id: inboundSid, public_key: TEST_SSH_PUBKEY });
+			const r = await h.call("luxor_issue_ssh_cert", { session_id: inboundSid, public_key: TEST_SSH_PUBKEY });
 			if (r === undefined || r === null) throw new Error("empty issue_ssh_cert response");
 		} catch (e) {
 			const m = e?.message ?? String(e);
 			if (/failed \(\d|404|501|unimplemented|not.?found|not yet|gateway|permission|unavailable/i.test(m)) {
-				findings.push(`tenki_issue_ssh_cert: specific server error (SDK-name-verified, not e2e; gateway may be unprovisioned): ${m.slice(0, 160)}`);
+				findings.push(`luxor_issue_ssh_cert: specific server error (SDK-name-verified, not e2e; gateway may be unprovisioned): ${m.slice(0, 160)}`);
 				return; // wire-contract satisfied
 			}
 			throw e; // client-side crash = fail
@@ -187,7 +187,7 @@ try {
 	});
 
 	await h.check("ssh: issue_ssh_cert on a ghost session → clean isError (no crash/hang)", async () => {
-		await h.expectError("tenki_issue_ssh_cert", { session_id: "sess_ghost_admprev", public_key: TEST_SSH_PUBKEY });
+		await h.expectError("luxor_issue_ssh_cert", { session_id: "sess_ghost_admprev", public_key: TEST_SSH_PUBKEY });
 	});
 
 	// ── previews: full lifecycle on the allow_inbound sandbox ────────────────────────
@@ -196,29 +196,29 @@ try {
 		const port = 8080;
 		const slug = `admprev-${rand()}`;
 
-		await h.call("tenki_expose_port", { session_id: inboundSid, port });
+		await h.call("luxor_expose_port", { session_id: inboundSid, port });
 		portsToClean.push({ session_id: inboundSid, port });
-		const exposed = await h.call("tenki_list_preview_urls", { session_id: inboundSid });
+		const exposed = await h.call("luxor_list_preview_urls", { session_id: inboundSid });
 		if (!JSON.stringify(exposed).includes(String(port))) throw new Error(`port ${port} missing from list_preview_urls`);
 
-		const created = await h.call("tenki_expose_port", { session_id: inboundSid, port, slug });
+		const created = await h.call("luxor_expose_port", { session_id: inboundSid, port, slug });
 		previewsToClean.push({ slug }); // track by slug BEFORE resolving id, so a leak can't escape cleanup
 		if (!/http|url/i.test(JSON.stringify(created))) throw new Error(`no url/http in create response: ${JSON.stringify(created).slice(0, 150)}`);
 
 		// Resolve the preview id from the create response, else derive it from the list.
-		const listA = await h.call("tenki_list_preview_urls", { session_id: inboundSid });
+		const listA = await h.call("luxor_list_preview_urls", { session_id: inboundSid });
 		let pid = extractPreviewId(created) ?? findIdBySlug(created, slug) ?? findIdBySlug(listA, slug);
 		if (!pid) throw new Error(`could not resolve preview id (create=${JSON.stringify(created).slice(0, 120)})`);
 		previewsToClean[previewsToClean.length - 1].id = pid;
 		if (!JSON.stringify(listA).includes(String(pid)) && !JSON.stringify(listA).includes(slug))
 			throw new Error("created preview not present in list_preview_urls");
 
-		const got = await h.call("tenki_get_preview_url", { preview_url_id: pid });
+		const got = await h.call("luxor_get_preview_url", { preview_url_id: pid });
 		if (!JSON.stringify(got).includes(String(pid))) throw new Error("get_preview_url did not echo the id");
 
-		await h.call("tenki_delete_preview_url", { preview_url_id: pid });
+		await h.call("luxor_delete_preview_url", { preview_url_id: pid });
 		const listB = await eventually(
-			() => h.call("tenki_list_preview_urls", { session_id: inboundSid }),
+			() => h.call("luxor_list_preview_urls", { session_id: inboundSid }),
 			(r) => !JSON.stringify(r).includes(String(pid)),
 		);
 		if (JSON.stringify(listB).includes(String(pid))) throw new Error("preview URL still present after delete");
@@ -231,8 +231,8 @@ try {
 	// ── preview guardrails ───────────────────────────────────────────────────────────
 	await h.check("previews: invalid slug rejected pre-network (zod)", async () => {
 		if (!inboundSid) throw new Error("no inbound sandbox (create step failed)");
-		await h.expectError("tenki_expose_port", { session_id: inboundSid, port: 8083, slug: "ab" }); // too short
-		await h.expectError("tenki_expose_port", { session_id: inboundSid, port: 8083, slug: "Has Space" }); // bad chars
+		await h.expectError("luxor_expose_port", { session_id: inboundSid, port: 8083, slug: "ab" }); // too short
+		await h.expectError("luxor_expose_port", { session_id: inboundSid, port: 8083, slug: "Has Space" }); // bad chars
 	});
 
 	// The tool description says a preview URL needs allow_inbound. Whether that's
@@ -244,24 +244,24 @@ try {
 		const slug = `admni-${rand()}`;
 		let res;
 		try {
-			res = await h.call("tenki_expose_port", { session_id: noInb, port: 8081, slug });
+			res = await h.call("luxor_expose_port", { session_id: noInb, port: 8081, slug });
 		} catch {
 			return; // guardrail enforced server-side — the ideal outcome
 		}
 		// Created despite no inbound: reclaim the URL immediately, then record the API gap.
 		let id = extractPreviewId(res) ?? findIdBySlug(res, slug);
 		if (!id) {
-			const l = await h.call("tenki_list_preview_urls", { session_id: noInb }).catch(() => null);
+			const l = await h.call("luxor_list_preview_urls", { session_id: noInb }).catch(() => null);
 			if (l) id = findIdBySlug(l, slug);
 		}
 		let reclaimed = false;
 		if (id) {
-			await h.call("tenki_delete_preview_url", { preview_url_id: id }).catch(() => {});
-			const after = await h.call("tenki_list_preview_urls", { session_id: noInb }).catch(() => null);
+			await h.call("luxor_delete_preview_url", { preview_url_id: id }).catch(() => {});
+			const after = await h.call("luxor_list_preview_urls", { session_id: noInb }).catch(() => null);
 			reclaimed = !after || !JSON.stringify(after).includes(String(id));
 		}
 		findings.push(
-			`API GAP (Tenki, not tenki-mcp): ExposePort succeeded on a sandbox created WITHOUT allow_inbound — the 'inbound required' precondition stated in the tenki_expose_port description is not enforced at URL-creation time. The URL was reclaimed (deleted=${reclaimed}). Consider softening that description or noting inbound is enforced only for live traffic.`,
+			`API GAP (Tenki, not tenki-mcp): ExposePort succeeded on a sandbox created WITHOUT allow_inbound — the 'inbound required' precondition stated in the luxor_expose_port description is not enforced at URL-creation time. The URL was reclaimed (deleted=${reclaimed}). Consider softening that description or noting inbound is enforced only for live traffic.`,
 		);
 		// tenki-mcp behaved correctly (forwarded, returned a URL, get/delete worked): this
 		// is an upstream API-behavior observation, not a client failure — unless the URL
@@ -276,10 +276,10 @@ try {
 		try {
 			let id = p.id;
 			if (!id && inboundSid) {
-				const l = await h.call("tenki_list_preview_urls", { session_id: inboundSid }).catch(() => null);
+				const l = await h.call("luxor_list_preview_urls", { session_id: inboundSid }).catch(() => null);
 				if (l) id = findIdBySlug(l, p.slug);
 			}
-			if (id) await h.call("tenki_delete_preview_url", { preview_url_id: id }).catch(() => {});
+			if (id) await h.call("luxor_delete_preview_url", { preview_url_id: id }).catch(() => {});
 		} catch {
 			/* best-effort */
 		}

@@ -34,13 +34,13 @@ describe("stdio shutdown", () => {
 
 	test("requests piped in before the end of input are answered", async (t) => {
 		const s = start(t);
-		s.child.stdin.end(HELLO + call(1, "tenki_whoami") + call(2, "tenki_list_sandboxes"));
+		s.child.stdin.end(HELLO + call(1, "luxor_whoami") + call(2, "luxor_list_sandboxes"));
 		assert.deepEqual(await s.exit, [0, null]);
 		assert.deepEqual(s.answers().sort(), [0, 1, 2]);
 	});
 	test("the end of input lets a running call finish and clean up", async (t) => {
 		const s = start(t);
-		s.child.stdin.write(HELLO + call(1, "tenki_run_code", { language: "shell", code: "sleep 1; echo hi" }));
+		s.child.stdin.write(HELLO + call(1, "luxor_run_code", { language: "shell", code: "sleep 1; echo hi" }));
 		await reached("Run");
 		s.child.stdin.end();
 		await s.exit;
@@ -55,7 +55,7 @@ describe("stdio shutdown", () => {
 		test(`a signal during ${phase} still terminates the throwaway sandbox, at once`, async (t) => {
 			api.handlers = handlers;
 			const s = start(t);
-			s.child.stdin.write(HELLO + call(1, "tenki_run_code", { language: "shell", code }));
+			s.child.stdin.write(HELLO + call(1, "luxor_run_code", { language: "shell", code }));
 			await reached(phase);
 			const signalled = performance.now();
 			s.child.kill("SIGTERM");
