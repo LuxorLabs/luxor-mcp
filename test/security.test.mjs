@@ -43,7 +43,6 @@ try {
 	check("fork_sandbox spends (not read-only, not destructive); list_ci_runner_sizes is read-only", byName["tenki_fork_sandbox"]?.annotations?.readOnlyHint !== true && byName["tenki_fork_sandbox"]?.annotations?.destructiveHint !== true && byName["tenki_list_ci_runner_sizes"]?.annotations?.readOnlyHint === true);
 	check("every tool declares openWorldHint (hits external API)", def.every((t) => t.annotations?.openWorldHint === true));
 	// Boundary cases the name-prefix heuristic must get right (not tautological):
-	check("get_upload_url is NOT read-only and IS destructive (its signed PUT can overwrite a file)", byName["tenki_get_upload_url"]?.annotations?.readOnlyHint === false && byName["tenki_get_upload_url"]?.annotations?.destructiveHint === true);
 	check("read_file IS read-only", byName["tenki_read_file"]?.annotations?.readOnlyHint === true);
 	check("git diff/log ARE read-only although their names lack a read prefix", byName["tenki_git_diff"]?.annotations?.readOnlyHint === true && byName["tenki_git_log"]?.annotations?.readOnlyHint === true);
 
@@ -53,7 +52,6 @@ try {
 	check("read-only mode exposes ZERO destructive tools", ro.every((t) => t.annotations?.destructiveHint !== true));
 	check("read-only mode exposes ONLY read-only tools", ro.every((t) => t.annotations?.readOnlyHint === true));
 	check("read-only mode drops run_code / create / fork / delete", !ro.some((t) => ["tenki_run_code", "tenki_create_sandbox", "tenki_fork_sandbox", "tenki_delete_volume"].includes(t.name)));
-	check("read-only mode DROPS get_upload_url (write capability)", !ro.some((t) => t.name === "tenki_get_upload_url"));
 	check("read-only mode KEEPS read_file (pure read)", ro.some((t) => t.name === "tenki_read_file"));
 	check("read-only mode keeps git diff/log and drops git clone/checkout", ["tenki_git_diff", "tenki_git_log"].every((n) => ro.some((t) => t.name === n)) && !ro.some((t) => ["tenki_git_clone", "tenki_git_checkout"].includes(t.name)));
 

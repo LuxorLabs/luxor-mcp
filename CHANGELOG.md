@@ -2,6 +2,10 @@
 
 All notable changes to `@luxorai/mcp` (also published as `@tenkicloud/mcp`). This project follows semantic versioning.
 
+## [Unreleased]
+
+- Removed `tenki_get_upload_url`. The API never implemented it, so every call failed. For a small binary file, write it as base64 with `tenki_write_file` and decode it with `tenki_exec`; for a larger one use the CLI, `luxor sandbox write --data-file`.
+
 ## [0.5.1] - 2026-12-23
 
 - Credentials and requests are never forwarded to another address when Identity, the API or a sandbox endpoint answers with a redirect. A 307 or 308 within the API, or from `http` to `https`, still works.

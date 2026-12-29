@@ -31,6 +31,7 @@ const toolsDir = path.join(here, "..", "src", "tools");
 // INTERNAL → transport plumbing or a surface deliberately kept out of the MCP (registry images: tenki-mcp #27;
 //            Tailscale connection / CI runner admin: dashboard-managed, feature-flagged, in no SDK)
 // DUPLICATE → another method's tool does the same: ExposePort takes a slug, ListPreviewUrls a session, DeletePreviewUrl takes a port offline
+// UNIMPLEMENTED → declared in the proto, but the engine only answers 501, so a tool could never succeed
 // UNRELEASED → on tenki-app main but in no released sandbox-engine yet, so a tool would fail against
 //            production; listed on every run and becomes TOOL once released. Storage connections/mounts
 //            (#5900, 5d54afc862): newest tag sandbox-engine-v2.35.0 predates it, and it is behind the
@@ -42,7 +43,7 @@ const SURFACE = {
 		ExtendSession: "TOOL", TerminateSession: "TOOL", TerminateSessions: "TOOL", ReportSessionActivity: "TOOL",
 		WaitSession: "V2", CreateSessionCredential: "INTERNAL",
 		ExecuteCommand: "TOOL", StreamCommandOutput: "V2", GitOperation: "TOOL",
-		GetArtifactUploadUrl: "TOOL", GetArtifactDownloadUrl: "TOOL",
+		GetArtifactUploadUrl: "UNIMPLEMENTED", GetArtifactDownloadUrl: "TOOL",
 		ExposePort: "TOOL", UnexposePort: "DUPLICATE", ListExposedPorts: "DUPLICATE", OpenPreview: "TOOL", TouchPreview: "TOOL",
 		CreatePreviewUrl: "DUPLICATE", DeletePreviewUrl: "TOOL", GetPreviewUrl: "TOOL", ListPreviewUrls: "TOOL",
 		BindPreviewUrl: "TOOL", UnbindPreviewUrl: "TOOL", ResolvePreviewToken: "TOOL",
@@ -111,12 +112,14 @@ for (const f of fs.readdirSync(toolsDir)) {
 // ── Report ────────────────────────────────────────────────────────────────────
 const known = new Set(Object.values(SURFACE).flatMap((methods) => Object.keys(methods)));
 let toolCount = 0, coveredCount = 0, v2 = 0, internal = 0;
+const unimplemented = [];
 const unreleased = [];
 const missing = [];
 for (const [svc, methods] of Object.entries(SURFACE)) {
 	for (const [method, kind] of Object.entries(methods)) {
 		if (kind === "V2") { v2++; continue; }
 		if (kind === "INTERNAL" || kind === "DUPLICATE") { internal++; continue; }
+		if (kind === "UNIMPLEMENTED") { unimplemented.push(`${svc}/${method}`); continue; }
 		if (kind === "UNRELEASED") { unreleased.push(`${svc}/${method}`); continue; }
 		toolCount++;
 		if (called.has(method)) coveredCount++;
@@ -136,6 +139,10 @@ console.log(`  coverage: ${((coveredCount / toolCount) * 100).toFixed(1)}%`);
 if (deprecatedInUse.length) {
 	console.log(`\n! ${deprecatedInUse.length} deprecated method(s) still called by a tool (allowed, but plan the migration):`);
 	for (const m of deprecatedInUse) console.log(`    - ${m} → ${DEPRECATED[m]}`);
+}
+if (unimplemented.length) {
+	console.log(`\n! ${unimplemented.length} method(s) the API declares but does not implement — make them TOOL once they work:`);
+	for (const m of unimplemented) console.log(`    - ${m}`);
 }
 if (unreleased.length) {
 	console.log(`\n! ${unreleased.length} method(s) on tenki-app main but not in a released sandbox-engine — make them TOOL once shipped:`);
