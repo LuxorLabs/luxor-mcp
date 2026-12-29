@@ -79,7 +79,7 @@ class Stub {
 	const destructive = (n) => byName[n]?.annotations?.readOnlyHint === false && byName[n]?.annotations?.destructiveHint === true;
 	const additive = (n) => byName[n]?.annotations?.readOnlyHint === false && byName[n]?.annotations?.destructiveHint === false;
 	const mustBeDestructive = [
-		"tenki_exec", "tenki_write_file", "tenki_move_path", "tenki_git_checkout", "tenki_get_upload_url",
+		"tenki_exec", "tenki_write_file", "tenki_move_path", "tenki_git_checkout",
 		"tenki_update_sandbox", "tenki_update_snapshot", "tenki_update_volume", "tenki_update_template",
 		"tenki_update_egress_policy", "tenki_update_workspace_preview_domains", "tenki_update_ssh_keys",
 		"tenki_pause_sandbox", "tenki_open_preview", "tenki_bind_preview_url",

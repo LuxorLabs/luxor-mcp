@@ -146,11 +146,11 @@ Every `LUXOR_*` variable above is still accepted under its `TENKI_*` name (for e
 
 ## Tools
 
-An agent sees **23 tools** by default (about 4,600 tokens of definitions). More are one setting away, grouped in toolsets:
+An agent sees **22 tools** by default (about 4,500 tokens of definitions). More are one setting away, grouped in toolsets:
 
 | Toolset     | Tools                                                                                                                                                                                                                                                                                                                       |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core`      | **Sandboxes** create · get · list · update · pause · resume · fork · terminate. **Run** exec · run_code. **Files** read_file · write_file · list_files · get_upload_url. **Web** expose_port · list_preview_urls · delete_preview_url. **Snapshots** create · get · list · delete. **Account** whoami · get_workspace_usage |
+| `core`      | **Sandboxes** create · get · list · update · pause · resume · fork · terminate. **Run** exec · run_code. **Files** read_file · write_file · list_files. **Web** expose_port · list_preview_urls · delete_preview_url. **Snapshots** create · get · list · delete. **Account** whoami · get_workspace_usage |
 | `files`     | stat_path · make_dir · move_path · remove_path · get_download_url                                                                                                                                                                                                                                                           |
 | `git`       | git_clone · git_checkout · git_diff · git_log (any other git command works through `tenki_exec`)                                                                                                                                                                                                                            |
 | `previews`  | open_preview · get/bind/unbind_preview_url · touch_preview · resolve_preview_token                                                                                                                                                                                                                                          |

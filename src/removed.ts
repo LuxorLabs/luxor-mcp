@@ -1,7 +1,7 @@
 /**
- * Tools of 0.4 that became part of another one: what to call instead. Their
- * names stay known so that a denylist naming one still refuses the argument
- * that took over its job (`replaces` in a tool's gates).
+ * Tools that are gone: what to call instead. Their names stay known so that a
+ * denylist naming one still refuses the argument that took over its job
+ * (`replaces` in a tool's gates).
  */
 export const REMOVED_TOOLS: ReadonlyMap<string, { tool: string; how: string }> = new Map([
 	["tenki_get_sandbox_metrics", { tool: "tenki_get_sandbox", how: "with metrics_window_seconds" }],
@@ -14,4 +14,5 @@ export const REMOVED_TOOLS: ReadonlyMap<string, { tool: string; how: string }> =
 	["tenki_list_dangling_snapshots", { tool: "tenki_list_snapshots", how: "with scope: dangling" }],
 	["tenki_resize_volume", { tool: "tenki_update_volume", how: "with size_bytes" }],
 	["tenki_list_active_template_builds", { tool: "tenki_list_template_builds", how: "with active_only" }],
+	["tenki_get_upload_url", { tool: "tenki_write_file", how: "with base64 content and decode it with tenki_exec, or upload with the CLI: luxor sandbox write --data-file" }],
 ]);

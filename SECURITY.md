@@ -16,7 +16,7 @@ Please **do not** open a public issue for security reports. Open a private [GitH
 
 ### Least privilege (MCP-07 — the main lever)
 
-Every tool has a human-readable **title** and MCP **annotations** so clients can surface/gate danger. Each tool declares one kind in `src/tools/`: `read` (`readOnlyHint`), `additive` (only creates or extends), or `destructive` (`destructiveHint`: can overwrite, modify, interrupt or delete, which includes `tenki_exec`, `tenki_write_file` and `tenki_get_upload_url`, whose signed PUT can replace a file). `test/surface.test.mjs` runs every tool against a stand-in API and fails if a `read` tool makes a request that changes anything.
+Every tool has a human-readable **title** and MCP **annotations** so clients can surface/gate danger. Each tool declares one kind in `src/tools/`: `read` (`readOnlyHint`), `additive` (only creates or extends), or `destructive` (`destructiveHint`: can overwrite, modify, interrupt or delete, which includes `tenki_exec` and `tenki_write_file`). `test/surface.test.mjs` runs every tool against a stand-in API and fails if a `read` tool makes a request that changes anything.
 
 What a connection can do is decided in one place, `src/exposure.ts`:
 

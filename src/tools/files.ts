@@ -85,16 +85,6 @@ export const fileTools = [
 		run: async (a, { client, signal }) => ok(await listDirectory(client, a.session_id, a.path ?? ".", a.include_hidden !== false, signal)),
 	}),
 	defineTool({
-		name: "tenki_get_upload_url",
-		title: "Get File Upload URL",
-		toolset: "core",
-		// The returned URL accepts a PUT that can replace a file.
-		kind: "destructive",
-		description: "Get a short-lived signed URL that accepts an HTTP PUT into a sandbox path. For binary files or ones too large for tenki_write_file.",
-		input: { session_id: sessionIdSchema, path: pathSchema, content_type: z.string().optional().describe("MIME type of the upload.") },
-		run: async (a, { client }) => ok(await client.control("GetArtifactUploadUrl", compact({ sessionId: a.session_id, path: a.path, contentType: a.content_type || undefined }))),
-	}),
-	defineTool({
 		name: "tenki_get_download_url",
 		title: "Get Artifact Download URL",
 		toolset: "files",
